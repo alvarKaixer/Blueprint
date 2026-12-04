@@ -122,6 +122,7 @@ import {
   publishCommunityDeck,
   toggleCommunityDeckStar,
 } from './communityDecksDb.js';
+import { broadcastDevAnnouncement, getActiveAnnouncement } from './announcementDb.js';
 import {
   dmChannelKey,
   editChatMessage,
@@ -1363,6 +1364,33 @@ app.post('/api/dev/users/:targetUserId/xp', async (req, res) => {
   } catch (err) {
     console.error('[api] dev grant xp error:', err.message);
     res.status(500).json({ error: 'Could not grant XP right now.' });
+  }
+});
+
+// ---------- DEV GLOBAL BROADCAST ANNOUNCEMENTS ----------
+
+app.get('/api/announcements/active', async (_req, res) => {
+  try {
+    const announcement = await getActiveAnnouncement();
+    res.json({ announcement });
+  } catch {
+    res.json({ announcement: null });
+  }
+});
+
+app.post('/api/dev/announcements', async (req, res) => {
+  try {
+    const actorId = resolveAuthUserId(req);
+    if (!actorId) return res.status(401).json({ error: 'Please log in first.' });
+    const actor = await getUser(actorId);
+    if (!isDevAccount(actor)) {
+      return res.status(403).json({ error: 'Only DEV accounts can broadcast global announcements.' });
+    }
+    const { title, message, tone } = req.body || {};
+    const announcement = await broadcastDevAnnouncement(actorId, { title, message, tone });
+    res.status(201).json({ announcement });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Could not send announcement.' });
   }
 });
 

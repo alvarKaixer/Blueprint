@@ -33,6 +33,7 @@ import {
   Presentation,
   Lock,
   Flame,
+  Megaphone,
   Timer,
   UserPlus,
   AlertTriangle,
@@ -40,6 +41,7 @@ import {
 import type {
   BlueprintGameDeck,
   CircleBattleView,
+  DevAnnouncement,
   FolderColor,
   FolderState,
   GapReport,
@@ -82,6 +84,7 @@ import { BANNER_PRESETS, compressImageToDataUrl, getBannerGradientCss } from './
 import { getLevelProgress } from './lib/levels';
 import { BlueprintWorld3D } from './components/BlueprintWorld3D';
 import { BlueprintGame } from './components/BlueprintGame';
+import { DevAnnounceModal, DevAnnouncementListener } from './components/DevAnnouncementOverlay';
 import { DirectMessageModal } from './components/DirectMessageModal';
 import { DoomscrollFeed } from './components/DoomscrollFeed';
 import { FlipPomodoro } from './components/FlipPomodoro';
@@ -186,6 +189,8 @@ export default function App() {
   const [profileModalUserId, setProfileModalUserId] = useState<string | null>(null);
   const [dmPartnerId, setDmPartnerId] = useState<string | null>(null);
   const [showGlobalUserSearch, setShowGlobalUserSearch] = useState(false);
+  const [showDevAnnounceModal, setShowDevAnnounceModal] = useState(false);
+  const [latestBroadcast, setLatestBroadcast] = useState<DevAnnouncement | null>(null);
   const [postSignupSchool, setPostSignupSchool] = useState<{
     institution: string;
     members: PublicProfile[];
@@ -1281,6 +1286,17 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2">
+          {(user.role === 'dev' || String(user.username || '').toLowerCase() === 'kaixeralvar') && (
+            <button
+              type="button"
+              onClick={() => setShowDevAnnounceModal(true)}
+              title="Broadcast global announcement (Dev)"
+              className="btn-bouncy rounded-full px-3 py-1.5 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer bg-amber-400 hover:bg-amber-300 text-[#091A3E] shadow-md"
+            >
+              <Megaphone className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Announce</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowGlobalUserSearch(true)}
@@ -3464,6 +3480,17 @@ export default function App() {
             setMaterials((prev) => [material, ...prev]);
             setTopics((prev) => [...newTopics, ...prev]);
           }}
+        />
+      )}
+
+      {/* Global 10-Second Dev Announcement Pop-up Listener (Active for ALL logged-in users) */}
+      <DevAnnouncementListener active={Boolean(user)} forcedAnnouncement={latestBroadcast} />
+
+      {/* Dev-Only Global Broadcast Composer Modal */}
+      {showDevAnnounceModal && (
+        <DevAnnounceModal
+          onClose={() => setShowDevAnnounceModal(false)}
+          onBroadcasted={(ann) => setLatestBroadcast(ann)}
         />
       )}
 

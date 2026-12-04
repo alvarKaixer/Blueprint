@@ -7,6 +7,7 @@ import type {
   CircleMessageView,
   CircleSummary,
   CommunityDeck,
+  DevAnnouncement,
   DirectMessage,
   DmConversation,
   FeedComment,
@@ -728,6 +729,22 @@ export const api = {
   deleteCommunityDeck(deckId: string) {
     return request<{ ok: boolean }>(`/api/community/decks/${encodeURIComponent(deckId)}`, {
       method: 'DELETE',
+    });
+  },
+
+  getActiveAnnouncement() {
+    return request<{ announcement: DevAnnouncement | null }>('/api/announcements/active');
+  },
+
+  broadcastAnnouncement(data: {
+    title?: string;
+    message: string;
+    tone?: 'blueprint' | 'alert' | 'celebrate';
+  }) {
+    return request<{ announcement: DevAnnouncement }>('/api/dev/announcements', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
     });
   },
 };

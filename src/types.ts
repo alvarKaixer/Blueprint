@@ -351,6 +351,17 @@ export interface CommunityDeck {
   author: PublicProfile;
 }
 
+export interface DevAnnouncement {
+  id: string;
+  user_id: string;
+  title: string;
+  message: string;
+  tone: 'blueprint' | 'alert' | 'celebrate';
+  expires_at: string;
+  created_at: string;
+  author: PublicProfile;
+}
+
 export interface UserStory {
   id: string;
   user_id: string;

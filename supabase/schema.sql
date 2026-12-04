@@ -219,6 +219,17 @@ create table if not exists community_deck_stars (
   primary key (deck_id, user_id)
 );
 
+-- Dev Global Broadcast Announcements (10-second live pop-up for all users)
+create table if not exists dev_announcements (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  title text not null default 'Announcement',
+  message text not null,
+  tone text not null default 'blueprint' check (tone in ('blueprint', 'alert', 'celebrate')),
+  expires_at timestamptz not null default (now() + interval '25 seconds'),
+  created_at timestamptz not null default now()
+);
+
 -- Ensure the backend service_role key has full read/write access to all tables
 grant usage on schema public to service_role;
 grant all privileges on all tables in schema public to service_role;
