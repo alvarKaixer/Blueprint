@@ -20,7 +20,9 @@ import { streamSpeechToResponse, synthesizeAudio, warmVoice } from './ttsPool.js
 
 import {
   createUser,
+  createAccount,
   getUser,
+  getUserByUsername,
   updateUserNickname,
   createMaterialWithTopics,
   getUserMaterialsAndTopics,
@@ -60,6 +62,16 @@ import {
   demoGenerateQuiz,
   demoGenerateBlueprintGame,
 } from './demoBrain.js';
+import {
+  extractBearerToken,
+  hashPassword,
+  sanitizeUser,
+  signSessionToken,
+  validatePassword,
+  validateUsername,
+  verifyPassword,
+  verifySessionToken,
+} from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3001);
@@ -214,7 +226,82 @@ app.post('/api/ai/test', async (req, res) => {
   }
 });
 
-// ---------- USER JOIN (NO PASSCODE) & BOOTSTRAP ----------
+// ---------- ACCOUNTS (SIGN UP / LOG IN / SESSION) & BOOTSTRAP ----------
+
+app.post('/api/auth/signup', async (req, res) => {
+  try {
+    const { username, password, nickname } = req.body || {};
+    const uCheck = validateUsername(username);
+    if (!uCheck.ok) {
+      return res.status(400).json({ error: uCheck.error });
+    }
+    const pCheck = validatePassword(password);
+    if (!pCheck.ok) {
+      return res.status(400).json({ error: pCheck.error });
+    }
+
+    const existing = await getUserByUsername(uCheck.username);
+    if (existing) {
+      return res.status(409).json({ error: `Username @${uCheck.username} is already taken. Try another one!` });
+    }
+
+    const passwordHash = hashPassword(password);
+    const displayName = String(nickname || '').trim() || uCheck.username;
+    const user = await createAccount({
+      username: uCheck.username,
+      passwordHash,
+      nickname: displayName,
+    });
+    await seedStarterDeckIfEmpty(user.id);
+
+    const safeUser = sanitizeUser(user);
+    const token = signSessionToken(safeUser);
+    res.status(201).json({ user: safeUser, token });
+  } catch (err) {
+    console.error('[api] /auth/signup error:', err.message);
+    if (/username|password_hash|column/i.test(err.message || '')) {
+      return res.status(500).json({
+        error: 'Database needs the latest account columns. Run supabase/schema.sql in Supabase SQL Editor.',
+      });
+    }
+    res.status(500).json({ error: 'Could not create your account right now. Please try again.' });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { username, password } = req.body || {};
+    const uCheck = validateUsername(username);
+    if (!uCheck.ok || !password) {
+      return res.status(400).json({ error: 'Enter your username and password.' });
+    }
+
+    const user = await getUserByUsername(uCheck.username);
+    if (!user || !verifyPassword(password, user.password_hash)) {
+      return res.status(401).json({ error: 'Incorrect username or password.' });
+    }
+
+    const safeUser = sanitizeUser(user);
+    const token = signSessionToken(safeUser);
+    res.json({ user: safeUser, token });
+  } catch (err) {
+    console.error('[api] /auth/login error:', err.message);
+    res.status(500).json({ error: 'Could not log you in right now. Please try again.' });
+  }
+});
+
+app.get('/api/auth/me', async (req, res) => {
+  try {
+    const token = extractBearerToken(req);
+    const payload = verifySessionToken(token);
+    if (!payload) return res.status(401).json({ error: 'Session expired. Please log in again.' });
+    const user = await getUser(payload.uid);
+    if (!user) return res.status(404).json({ error: 'Account not found.' });
+    res.json({ user: sanitizeUser(user) });
+  } catch (err) {
+    res.status(500).json({ error: 'Could not verify your session.' });
+  }
+});
 
 app.post('/api/users/join', async (req, res) => {
   try {
@@ -229,7 +316,7 @@ app.post('/api/users/join', async (req, res) => {
       user = await updateUserNickname(user.id, nickname.trim());
     }
 
-    res.json({ user });
+    res.json({ user: sanitizeUser(user) });
   } catch (err) {
     console.error('[api] /users/join error:', err.message);
     res.status(500).json({ error: 'Could not start your study profile right now.' });
@@ -240,7 +327,7 @@ app.patch('/api/users/:userId', async (req, res) => {
   try {
     const user = await updateUserNickname(req.params.userId, req.body?.nickname);
     if (!user) return res.status(404).json({ error: 'User not found' });
-    res.json({ user });
+    res.json({ user: sanitizeUser(user) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -259,7 +346,7 @@ app.get('/api/users/:userId/bootstrap', async (req, res) => {
     ]);
 
     res.json({
-      user,
+      user: sanitizeUser(user),
       materials,
       topics,
       sessions,
@@ -636,9 +723,9 @@ app.post('/api/game/generate', async (req, res) => {
   }
 });
 
-// Serve built PWA frontend in production mode
+// Serve built PWA frontend in production mode (non-Vercel standalone server)
 const distDir = path.resolve(__dirname, '../dist');
-if (fs.existsSync(distDir)) {
+if (!process.env.VERCEL && fs.existsSync(distDir)) {
   app.use(express.static(distDir));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api')) return next();
@@ -646,8 +733,12 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-app.listen(PORT, () => {
-  console.log(`[blueprint-api] running on http://localhost:${PORT} (storage: ${getStorageMode()}, ai: ${hasLiveProviders() ? 'live' : 'demo'})`);
-  // Pre-warm local Kokoro-82M (af_bella) on startup!
-  void warmVoice();
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`[blueprint-api] running on http://localhost:${PORT} (storage: ${getStorageMode()}, ai: ${hasLiveProviders() ? 'live' : 'demo'})`);
+    // Pre-warm local Kokoro-82M (af_bella) on startup!
+    void warmVoice();
+  });
+}
+
+export default app;

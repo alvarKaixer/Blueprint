@@ -10,12 +10,15 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'blueprint-data')
+  : path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'blueprint.db.json');
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || '')
@@ -118,6 +121,48 @@ export async function createUser(nickname) {
   const user = {
     id: crypto.randomUUID(),
     nickname: cleanName,
+    created_at: new Date().toISOString(),
+  };
+  db.users.push(user);
+  writeLocalDb(db);
+  return user;
+}
+
+export async function getUserByUsername(username) {
+  const clean = String(username || '').trim().toLowerCase();
+  if (!clean) return null;
+  if (USE_SUPABASE) {
+    const rows = await supabaseFetch('users', {
+      query: `username=eq.${encodeURIComponent(clean)}&limit=1`,
+    });
+    return rows?.[0] || null;
+  }
+  const db = readLocalDb();
+  return db.users.find((u) => (u.username || '').toLowerCase() === clean) || null;
+}
+
+export async function createAccount({ username, passwordHash, nickname }) {
+  const cleanUsername = String(username || '').trim().toLowerCase();
+  const cleanName = String(nickname || cleanUsername || 'Student').trim().slice(0, 40) || 'Student';
+  if (USE_SUPABASE) {
+    const rows = await supabaseFetch('users', {
+      method: 'POST',
+      body: {
+        username: cleanUsername,
+        password_hash: passwordHash,
+        nickname: cleanName,
+      },
+      prefer: 'return=representation',
+    });
+    return rows[0];
+  }
+  const db = readLocalDb();
+  const user = {
+    id: crypto.randomUUID(),
+    username: cleanUsername,
+    password_hash: passwordHash,
+    nickname: cleanName,
+    bio: '',
     created_at: new Date().toISOString(),
   };
   db.users.push(user);

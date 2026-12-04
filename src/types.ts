@@ -2,7 +2,9 @@ export type TopicStatus = 'not_started' | 'shaky' | 'solid';
 
 export interface User {
   id: string;
+  username?: string;
   nickname: string;
+  bio?: string;
   created_at: string;
 }
 

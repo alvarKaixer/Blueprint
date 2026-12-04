@@ -1,11 +1,19 @@
 -- Blueprint Study Companion — Supabase Free Tier Schema (Section 8)
--- Run this SQL in your Supabase SQL Editor when deploying with Supabase.
+-- Run this SQL in your Supabase SQL Editor when deploying or upgrading.
 
 create table if not exists users (
   id uuid primary key default gen_random_uuid(),
+  username text unique,
+  password_hash text,
   nickname text not null,
+  bio text not null default '',
   created_at timestamptz not null default now()
 );
+
+-- Safe migration for existing Blueprint databases:
+alter table users add column if not exists username text unique;
+alter table users add column if not exists password_hash text;
+alter table users add column if not exists bio text not null default '';
 
 create table if not exists materials (
   id uuid primary key default gen_random_uuid(),

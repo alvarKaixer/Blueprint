@@ -37,7 +37,7 @@ import type {
   User,
   VoiceSettings,
 } from './types';
-import { api, ApiError } from './lib/api';
+import { api, ApiError, getAuthToken, setAuthToken } from './lib/api';
 import {
   FOLDER_COLOR_META,
   FOLDER_COLOR_OPTIONS,
@@ -299,6 +299,22 @@ export default function App() {
     let active = true;
     const init = async () => {
       try {
+        const token = getAuthToken();
+        if (token) {
+          try {
+            const { user: verified } = await api.me();
+            localStorage.setItem(USER_STORAGE_KEY, verified.id);
+            await loadWorkspace(verified.id);
+            if (active) setBootLoading(false);
+            return;
+          } catch (err) {
+            if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+              setAuthToken(null);
+              localStorage.removeItem(USER_STORAGE_KEY);
+            }
+          }
+        }
+
         const storedId = localStorage.getItem(USER_STORAGE_KEY);
         if (storedId) {
           try {
@@ -338,18 +354,47 @@ export default function App() {
     };
   }, [loadWorkspace]);
 
-  const handleJoin = async (nickname: string) => {
+  const handleSignup = async (username: string, password: string, nickname: string) => {
     setAuthError(null);
     setJoinLoading(true);
     try {
-      const { user: joined } = await api.join(nickname);
-      localStorage.setItem(USER_STORAGE_KEY, joined.id);
-      await loadWorkspace(joined.id);
+      const { user: created, token } = await api.signup(username, password, nickname);
+      setAuthToken(token);
+      localStorage.setItem(USER_STORAGE_KEY, created.id);
+      await loadWorkspace(created.id);
     } catch (err) {
-      setAuthError(err instanceof ApiError ? err.message : 'Could not open your study desk right now.');
+      setAuthError(err instanceof ApiError ? err.message : 'Could not create your account right now.');
     } finally {
       setJoinLoading(false);
     }
+  };
+
+  const handleLogin = async (username: string, password: string) => {
+    setAuthError(null);
+    setJoinLoading(true);
+    try {
+      const { user: loggedIn, token } = await api.login(username, password);
+      setAuthToken(token);
+      localStorage.setItem(USER_STORAGE_KEY, loggedIn.id);
+      await loadWorkspace(loggedIn.id);
+    } catch (err) {
+      setAuthError(err instanceof ApiError ? err.message : 'Could not log in right now.');
+    } finally {
+      setJoinLoading(false);
+    }
+  };
+
+  const handleLogout = () => {
+    setAuthToken(null);
+    localStorage.removeItem(USER_STORAGE_KEY);
+    localStorage.removeItem(OFFLINE_CACHE_KEY);
+    setUser(null);
+    setMaterials([]);
+    setTopics([]);
+    setSessions([]);
+    setActiveFolderId(null);
+    setActiveTab('home');
+    setScreen({ kind: 'tabs' });
   };
 
   const handleUpdateVoiceSettings = (next: VoiceSettings) => {
@@ -597,7 +642,15 @@ export default function App() {
   }
 
   if (!user) {
-    return <WelcomeModal onJoin={handleJoin} loading={joinLoading} error={authError} />;
+    return (
+      <WelcomeModal
+        onSignup={handleSignup}
+        onLogin={handleLogin}
+        loading={joinLoading}
+        error={authError}
+        onClearError={() => setAuthError(null)}
+      />
+    );
   }
 
   if (screen.kind === 'feynman') {
@@ -2234,6 +2287,7 @@ export default function App() {
               onInstallPwa={handleInstallPwa}
               onUpdateVoiceSettings={handleUpdateVoiceSettings}
               onNicknameUpdated={(u) => setUser(u)}
+              onLogout={handleLogout}
             />
           )}
         </main>

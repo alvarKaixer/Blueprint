@@ -25,6 +25,25 @@ export class ApiError extends Error {
   }
 }
 
+const AUTH_TOKEN_KEY = 'blueprint_auth_token_v1';
+
+export function getAuthToken(): string | null {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+    else localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new ApiError(
@@ -34,9 +53,15 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     );
   }
 
+  const token = getAuthToken();
+  const headers = new Headers(init?.headers || {});
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
   let res: Response;
   try {
-    res = await fetch(url, init);
+    res = await fetch(url, { ...init, headers });
   } catch {
     throw new ApiError(
       "Can't reach the Blueprint server right now. Check your connection and try again!",
@@ -57,6 +82,26 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  signup(username: string, password: string, nickname?: string) {
+    return request<{ user: User; token: string }>('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password, nickname }),
+    });
+  },
+
+  login(username: string, password: string) {
+    return request<{ user: User; token: string }>('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+  },
+
+  me() {
+    return request<{ user: User }>('/api/auth/me');
+  },
+
   join(nickname: string, existingUserId?: string) {
     return request<{ user: User }>('/api/users/join', {
       method: 'POST',

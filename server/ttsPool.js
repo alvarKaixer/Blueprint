@@ -7,12 +7,13 @@
  * - In-memory LRU cache stores `{ buffer, mimeType }` for 0ms instant replays & previews.
  */
 
-import { KokoroTTS } from 'kokoro-js';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
+const IS_VERCEL = Boolean(process.env.VERCEL);
 const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 const DTYPE = 'q4';
 const ENGLISH_VOICE = 'af_bella';
+const CLOUD_ENGLISH_VOICE = 'en-US-AvaNeural';
 const TAGALOG_VOICE = 'fil-PH-BlessicaNeural';
 const KOKORO_SPEED = 1.05;
 const MAX_CACHE = 60;
@@ -65,14 +66,21 @@ function float32ToWavBuffer(samples, sampleRate = 24000) {
 }
 
 async function loadKokoro() {
+  if (IS_VERCEL) {
+    throw new Error('Kokoro local ONNX disabled on serverless runtime');
+  }
   if (!kokoroPromise) {
-    kokoroPromise = KokoroTTS.from_pretrained(MODEL_ID, {
-      dtype: DTYPE,
-      device: 'cpu',
-    }).catch((err) => {
-      kokoroPromise = null;
-      throw err;
-    });
+    kokoroPromise = import('kokoro-js')
+      .then(({ KokoroTTS }) =>
+        KokoroTTS.from_pretrained(MODEL_ID, {
+          dtype: DTYPE,
+          device: 'cpu',
+        })
+      )
+      .catch((err) => {
+        kokoroPromise = null;
+        throw err;
+      });
   }
   return kokoroPromise;
 }
@@ -104,17 +112,17 @@ async function synthesizeKokoro(cleanText, timeoutMs = 15000) {
   }
 }
 
-async function synthesizeFilipino(cleanText, timeoutMs = 6000) {
+async function synthesizeEdgeVoice(cleanText, voiceName, timeoutMs = 6000) {
   const tts = new MsEdgeTTS();
   try {
-    await tts.setMetadata(TAGALOG_VOICE, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    await tts.setMetadata(voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
     const buffer = await new Promise((resolve, reject) => {
       let settled = false;
       const chunks = [];
       const timer = setTimeout(() => {
         if (!settled) {
           settled = true;
-          reject(new Error(`Taglish TTS timeout after ${timeoutMs}ms`));
+          reject(new Error(`Edge TTS timeout after ${timeoutMs}ms`));
         }
       }, timeoutMs);
 
@@ -127,7 +135,7 @@ async function synthesizeFilipino(cleanText, timeoutMs = 6000) {
           settled = true;
           clearTimeout(timer);
           const out = Buffer.concat(chunks);
-          if (!out.length) reject(new Error('Empty Filipino audio'));
+          if (!out.length) reject(new Error('Empty neural audio'));
           else resolve(out);
         }
       });
@@ -139,7 +147,7 @@ async function synthesizeFilipino(cleanText, timeoutMs = 6000) {
         }
       });
     });
-    return { buffer, mimeType: 'audio/mpeg', engine: 'fil-PH-BlessicaNeural' };
+    return { buffer, mimeType: 'audio/mpeg', engine: voiceName };
   } finally {
     try {
       tts.close();
@@ -150,7 +158,7 @@ async function synthesizeFilipino(cleanText, timeoutMs = 6000) {
 }
 
 export async function warmVoice() {
-  if (kokoroWarmed) return;
+  if (IS_VERCEL || kokoroWarmed) return;
   try {
     const start = performance.now();
     await synthesizeKokoro('Hi!', 15000);
@@ -162,7 +170,7 @@ export async function warmVoice() {
 
 /**
  * Automatically chooses native Filipino neural voice for Tagalog/Taglish,
- * or local Kokoro-82M (`af_bella`) for English.
+ * or local Kokoro-82M (`af_bella`) / cloud neural English (`en-US-AvaNeural`) for English.
  */
 export async function synthesizeAudio({ text, timeoutMs = 12000 }) {
   const cleanText = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 1200);
@@ -178,11 +186,15 @@ export async function synthesizeAudio({ text, timeoutMs = 12000 }) {
   let result;
   if (useTagalog) {
     try {
-      result = await synthesizeFilipino(cleanText, Math.min(timeoutMs, 6500));
+      result = await synthesizeEdgeVoice(cleanText, TAGALOG_VOICE, Math.min(timeoutMs, 6500));
     } catch (err) {
-      console.warn('[tts-pool] Taglish voice failed, falling back to Kokoro:', err.message);
-      result = await synthesizeKokoro(cleanText, timeoutMs);
+      console.warn('[tts-pool] Taglish voice failed, falling back:', err.message);
+      result = IS_VERCEL
+        ? await synthesizeEdgeVoice(cleanText, CLOUD_ENGLISH_VOICE, Math.min(timeoutMs, 6500))
+        : await synthesizeKokoro(cleanText, timeoutMs);
     }
+  } else if (IS_VERCEL) {
+    result = await synthesizeEdgeVoice(cleanText, CLOUD_ENGLISH_VOICE, Math.min(timeoutMs, 6500));
   } else {
     result = await synthesizeKokoro(cleanText, timeoutMs);
   }
