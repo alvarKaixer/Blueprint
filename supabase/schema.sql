@@ -25,6 +25,8 @@ alter table users add column if not exists username text unique;
 alter table users add column if not exists password_hash text;
 alter table users add column if not exists bio text not null default '';
 alter table users add column if not exists avatar_url text not null default '';
+alter table users add column if not exists bio text not null default '';
+alter table users add column if not exists banner_url text not null default '';
 alter table users add column if not exists last_active_at timestamptz;
 alter table users add column if not exists role text not null default 'user';
 alter table users add column if not exists age integer;
@@ -195,6 +197,27 @@ create table if not exists direct_messages (
   created_at timestamptz not null default now()
 );
 create index if not exists idx_dm_pair on direct_messages (sender_id, recipient_id, created_at desc);
+
+-- Community Shared Decks (Public & University-Only Notes Library with Stars)
+create table if not exists community_decks (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  title text not null,
+  description text not null default '',
+  subject_tag text not null default '',
+  visibility text not null default 'public' check (visibility in ('public', 'university')),
+  institution text not null default '',
+  topics jsonb not null default '[]'::jsonb,
+  imports_count int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists community_deck_stars (
+  deck_id uuid not null references community_decks(id) on delete cascade,
+  user_id uuid not null references users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (deck_id, user_id)
+);
 
 -- Ensure the backend service_role key has full read/write access to all tables
 grant usage on schema public to service_role;

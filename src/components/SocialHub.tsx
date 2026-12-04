@@ -32,9 +32,11 @@ import type {
   LeaderboardEntry,
   Material,
   PublicProfile,
+  ReplyPreview,
   SchoolLeaderboardEntry,
   SharedDeckPayload,
   Topic,
+  TypingUser,
   User,
 } from '../types';
 import { api, ApiError } from '../lib/api';
@@ -46,9 +48,18 @@ import {
   readFileAsDataUrl,
   renderTextWithLinks,
 } from '../lib/mediaHelpers';
+import {
+  ChatComposerBanner,
+  ChatMessageActionBar,
+  ChatReactionPills,
+  ChatReplyQuote,
+  TypingIndicator,
+} from './ChatMessageActions';
+import { CommunityDecksHub } from './CommunityDecksHub';
+import { SharedDeckModal } from './SharedDeckModal';
 import { DevBadge, UserAvatar } from './UserAvatar';
 
-type SocialSubTab = 'dms' | 'circles' | 'global' | 'friends' | 'leaderboard';
+type SocialSubTab = 'decks' | 'dms' | 'circles' | 'global' | 'friends' | 'leaderboard';
 
 interface SocialHubProps {
   user: User;
@@ -87,6 +98,10 @@ export const SocialHub: React.FC<SocialHubProps> = ({
   const [globalMessages, setGlobalMessages] = useState<GlobalChatMessage[]>([]);
   const [globalInput, setGlobalInput] = useState('');
   const [globalAttachment, setGlobalAttachment] = useState<ChatAttachment | null>(null);
+  const [globalReply, setGlobalReply] = useState<ReplyPreview | null>(null);
+  const [globalEditing, setGlobalEditing] = useState<{ id: string; content: string } | null>(null);
+  const [globalTypers, setGlobalTypers] = useState<TypingUser[]>([]);
+  const lastGlobalTypingRef = useRef(0);
   const [showGlobalDeckPicker, setShowGlobalDeckPicker] = useState(false);
   const [sendingGlobal, setSendingGlobal] = useState(false);
   const globalEndRef = useRef<HTMLDivElement | null>(null);
@@ -98,7 +113,20 @@ export const SocialHub: React.FC<SocialHubProps> = ({
   const [circleMessages, setCircleMessages] = useState<CircleMessageView[]>([]);
   const [circleInput, setCircleInput] = useState('');
   const [circleAttachment, setCircleAttachment] = useState<ChatAttachment | null>(null);
+  const [circleReply, setCircleReply] = useState<ReplyPreview | null>(null);
+  const [circleEditing, setCircleEditing] = useState<{ id: string; content: string } | null>(null);
+  const [circleTypers, setCircleTypers] = useState<TypingUser[]>([]);
+  const lastCircleTypingRef = useRef(0);
+  const [openSharedDeck, setOpenSharedDeck] = useState<{
+    messageId: string;
+    deck: SharedDeckPayload;
+    sharedBy: PublicProfile;
+    studiers?: PublicProfile[];
+  } | null>(null);
   const [sendingCircle, setSendingCircle] = useState(false);
+  const viewerIsDev =
+    String(user.role || '').toLowerCase() === 'dev' ||
+    String(user.username || '').toLowerCase() === 'kaixeralvar';
   const circleFileInputRef = useRef<HTMLInputElement | null>(null);
   const [chatLightboxUrl, setChatLightboxUrl] = useState<string | null>(null);
   const [showCreateCircle, setShowCreateCircle] = useState(false);
@@ -167,6 +195,7 @@ export const SocialHub: React.FC<SocialHubProps> = ({
     try {
       const data = await api.getGlobalChat();
       setGlobalMessages(data.messages || []);
+      setGlobalTypers(data.typers || []);
     } catch {
       // silent poll failure
     }
@@ -176,6 +205,7 @@ export const SocialHub: React.FC<SocialHubProps> = ({
     try {
       const data = await api.getCircleMessages(circleId);
       setCircleMessages(data.messages || []);
+      setCircleTypers(data.typers || []);
     } catch {
       // silent poll failure
     }
@@ -229,13 +259,19 @@ export const SocialHub: React.FC<SocialHubProps> = ({
     }
     if (subTab === 'global') {
       void loadGlobalChat();
-      const id = window.setInterval(() => void loadGlobalChat(), 4000);
-      return () => window.clearInterval(id);
+      const id = window.setInterval(() => void loadGlobalChat(), 2200);
+      return () => {
+        window.clearInterval(id);
+        void api.setTyping('global', '', false).catch(() => {});
+      };
     }
     if (subTab === 'circles' && activeCircleId) {
       void loadCircleMessages(activeCircleId);
-      const id = window.setInterval(() => void loadCircleMessages(activeCircleId), 4000);
-      return () => window.clearInterval(id);
+      const id = window.setInterval(() => void loadCircleMessages(activeCircleId), 2200);
+      return () => {
+        window.clearInterval(id);
+        void api.setTyping('circle', activeCircleId, false).catch(() => {});
+      };
     }
     if (subTab === 'leaderboard') {
       void loadLeaderboard(lbScope);
@@ -326,18 +362,57 @@ export const SocialHub: React.FC<SocialHubProps> = ({
   const handleSendGlobal = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = globalInput.trim();
+    if (globalEditing) {
+      if (!text || sendingGlobal) return;
+      setSendingGlobal(true);
+      try {
+        const res = await api.editChatMessage('global', globalEditing.id, text);
+        setGlobalMessages((prev) =>
+          prev.map((m) =>
+            m.id === globalEditing.id ? { ...m, content: res.content, editedAt: res.editedAt } : m
+          )
+        );
+        setGlobalEditing(null);
+        setGlobalInput('');
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : 'Could not edit message.');
+      } finally {
+        setSendingGlobal(false);
+      }
+      return;
+    }
     if ((!text && !globalAttachment) || sendingGlobal) return;
     setSendingGlobal(true);
     try {
-      const { message } = await api.postGlobalMessage(text, globalAttachment);
+      const { message } = await api.postGlobalMessage(text, globalAttachment, globalReply);
       setGlobalMessages((prev) => [...prev, message]);
       setGlobalInput('');
       setGlobalAttachment(null);
+      setGlobalReply(null);
+      void api.setTyping('global', '', false).catch(() => {});
       window.setTimeout(() => globalEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not send message.');
     } finally {
       setSendingGlobal(false);
+    }
+  };
+
+  const handleUnsendGlobal = async (msgId: string) => {
+    setGlobalMessages((prev) => prev.filter((m) => m.id !== msgId));
+    try {
+      await api.unsendChatMessage('global', msgId);
+    } catch {
+      void loadGlobalChat();
+    }
+  };
+
+  const handleReactGlobal = async (msgId: string, emoji: string) => {
+    try {
+      const { reactions } = await api.toggleChatReaction(msgId, emoji);
+      setGlobalMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, reactions } : m)));
+    } catch {
+      // ignore
     }
   };
 
@@ -392,22 +467,64 @@ export const SocialHub: React.FC<SocialHubProps> = ({
 
   const handleSendCircleMsg = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeCircleId || (!circleInput.trim() && !circleAttachment) || sendingCircle) return;
+    if (!activeCircleId || sendingCircle) return;
+    const text = circleInput.trim();
+    if (circleEditing) {
+      if (!text) return;
+      setSendingCircle(true);
+      try {
+        const res = await api.editChatMessage('circle', circleEditing.id, text);
+        setCircleMessages((prev) =>
+          prev.map((m) =>
+            m.id === circleEditing.id ? { ...m, content: res.content, editedAt: res.editedAt } : m
+          )
+        );
+        setCircleEditing(null);
+        setCircleInput('');
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : 'Could not edit message.');
+      } finally {
+        setSendingCircle(false);
+      }
+      return;
+    }
+    if (!text && !circleAttachment) return;
     setSendingCircle(true);
     try {
       const { message } = await api.postCircleMessage(
         activeCircleId,
-        circleInput.trim(),
-        circleAttachment
+        text,
+        circleAttachment,
+        circleReply
       );
       setCircleMessages((prev) => [...prev, message]);
       setCircleInput('');
       setCircleAttachment(null);
+      setCircleReply(null);
+      void api.setTyping('circle', activeCircleId, false).catch(() => {});
       window.setTimeout(() => circleEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not send message.');
     } finally {
       setSendingCircle(false);
+    }
+  };
+
+  const handleUnsendCircle = async (msgId: string) => {
+    setCircleMessages((prev) => prev.filter((m) => m.id !== msgId));
+    try {
+      await api.unsendChatMessage('circle', msgId);
+    } catch {
+      if (activeCircleId) void loadCircleMessages(activeCircleId);
+    }
+  };
+
+  const handleReactCircle = async (msgId: string, emoji: string) => {
+    try {
+      const { reactions } = await api.toggleChatReaction(msgId, emoji);
+      setCircleMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, reactions } : m)));
+    } catch {
+      // ignore
     }
   };
 
@@ -484,10 +601,11 @@ export const SocialHub: React.FC<SocialHubProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Sub-tab Pill Switcher — stacked icon+label on mobile so every label is 100% readable, horizontal on desktop */}
-      <div className="grid grid-cols-5 gap-1 p-1.5 rounded-2xl bg-slate-100 border border-slate-300/80">
+      {/* Sub-tab Pill Switcher — 3x2 grid on mobile so every label is 100% readable, 6-col row on desktop */}
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1.5 rounded-2xl bg-slate-100 border border-slate-300/80">
         {(
           [
+            { id: 'decks', label: 'Decks', icon: BookOpen },
             { id: 'dms', label: 'DMs', icon: MessageCircle },
             { id: 'circles', label: 'Circles', icon: Users },
             { id: 'global', label: 'Global', icon: Globe },
@@ -534,6 +652,17 @@ export const SocialHub: React.FC<SocialHubProps> = ({
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
+      )}
+
+      {/* ==================== COMMUNITY DECKS (PUBLIC & UNIVERSITY LIBRARY) ==================== */}
+      {subTab === 'decks' && (
+        <CommunityDecksHub
+          user={user}
+          materials={materials}
+          topics={topics}
+          onDeckImported={onDeckImported}
+          onOpenProfile={onOpenProfile}
+        />
       )}
 
       {/* ==================== 0. DIRECT MESSAGES (1-ON-1 PRIVATE CHATS) ==================== */}
@@ -916,13 +1045,14 @@ export const SocialHub: React.FC<SocialHubProps> = ({
               circleMessages.map((msg) => {
                 const isMe = msg.user_id === user.id;
 
-                // Shared Deck Card
+                // Shared Deck Card (Open & Study right inside GC + live "Studying now" presence!)
                 if (msg.kind === 'deck' && msg.payload && 'topics' in msg.payload) {
                   const deckPayload = msg.payload as SharedDeckPayload;
+                  const activeStudiers = msg.activeStudiers || [];
                   return (
                     <div
                       key={msg.id}
-                      className="rounded-2xl bg-sky-50 border border-sky-200 p-3.5 space-y-2"
+                      className="rounded-2xl bg-sky-50 border border-sky-200 p-3.5 space-y-2.5 shadow-2xs"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-bold text-[#0D2558] inline-flex items-center gap-1.5">
@@ -934,15 +1064,58 @@ export const SocialHub: React.FC<SocialHubProps> = ({
                         </span>
                       </div>
                       <p className="text-sm font-bold text-slate-900">{deckPayload.title}</p>
-                      <button
-                        type="button"
-                        disabled={importingId === msg.id}
-                        onClick={() => void handleImportSharedDeck(msg.id, deckPayload)}
-                        className="btn-pill-ink rounded-full px-4 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        {importingId === msg.id ? 'Importing...' : 'Import to My Desk'}
-                      </button>
+
+                      {/* Live "Studying now" Presence Strip */}
+                      {activeStudiers.length > 0 && (
+                        <div className="flex items-center gap-2 rounded-xl bg-white/90 border border-emerald-200/80 px-2.5 py-1.5">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                          <div className="flex items-center -space-x-1.5 shrink-0">
+                            {activeStudiers.slice(0, 4).map((s) => (
+                              <UserAvatar
+                                key={s.id}
+                                avatarUrl={s.avatar_url}
+                                name={s.nickname}
+                                size="xs"
+                              />
+                            ))}
+                          </div>
+                          <span className="text-[11px] font-bold text-emerald-700 truncate">
+                            Using now:{' '}
+                            {activeStudiers
+                              .slice(0, 3)
+                              .map((s) => s.nickname)
+                              .join(', ')}
+                            {activeStudiers.length > 3 ? ` +${activeStudiers.length - 3}` : ''}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenSharedDeck({
+                              messageId: msg.id,
+                              deck: deckPayload,
+                              sharedBy: msg.author,
+                              studiers: activeStudiers,
+                            })
+                          }
+                          className="btn-pill-ink rounded-full px-4 py-1.5 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <BookOpen className="w-3.5 h-3.5" />
+                          Open &amp; Study
+                        </button>
+                        <button
+                          type="button"
+                          disabled={importingId === msg.id}
+                          onClick={() => void handleImportSharedDeck(msg.id, deckPayload)}
+                          className="btn-bouncy rounded-full bg-white hover:bg-sky-100 border border-sky-200 text-[#0D2558] px-3.5 py-1.5 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          {importingId === msg.id ? 'Importing...' : 'Save Copy'}
+                        </button>
+                      </div>
                     </div>
                   );
                 }
@@ -998,11 +1171,12 @@ export const SocialHub: React.FC<SocialHubProps> = ({
                   );
                 }
 
-                // Regular Text + Optional Attachment Bubble (Profile picture beside EVERY user's message!)
+                // Regular Text + Optional Attachment Bubble (Profile picture + Reply/Edit/Unsend/React!)
                 const msgAtt =
                   msg.payload && 'attachment' in msg.payload ? msg.payload.attachment : null;
+                const canModify = isMe || viewerIsDev;
                 return (
-                  <div key={msg.id} className={`flex items-end gap-2 ${isMe ? 'justify-end' : 'justify-start'}`}>
+                  <div key={msg.id} className={`group flex items-end gap-2 ${isMe ? 'justify-end' : 'justify-start'}`}>
                     {!isMe && (
                       <button
                         type="button"
@@ -1030,6 +1204,26 @@ export const SocialHub: React.FC<SocialHubProps> = ({
                         <span className="text-[10px] font-bold text-[#0D2558] bg-sky-100 border border-sky-200 px-1.5 py-0.2 rounded-full">
                           Lv.{msg.author.level}
                         </span>
+                        <ChatMessageActionBar
+                          isMe={isMe}
+                          canModify={canModify}
+                          canEdit={canModify && Boolean(msg.content)}
+                          onReply={() => {
+                            setCircleEditing(null);
+                            setCircleReply({
+                              id: msg.id,
+                              authorName: msg.author.nickname,
+                              snippet: msg.content || msgAtt?.name || 'Attachment',
+                            });
+                          }}
+                          onEdit={() => {
+                            setCircleReply(null);
+                            setCircleEditing({ id: msg.id, content: msg.content });
+                            setCircleInput(msg.content);
+                          }}
+                          onUnsend={() => void handleUnsendCircle(msg.id)}
+                          onReact={(emoji) => void handleReactCircle(msg.id, emoji)}
+                        />
                       </div>
                       <div
                         className={`rounded-2xl px-3.5 py-2 text-sm font-medium leading-snug space-y-2 ${
@@ -1038,6 +1232,7 @@ export const SocialHub: React.FC<SocialHubProps> = ({
                             : 'bg-slate-100 text-slate-900 border border-slate-200/80 rounded-bl-sm'
                         }`}
                       >
+                        <ChatReplyQuote replyTo={msg.replyTo} isDarkBubble={isMe} />
                         {msgAtt?.kind === 'image' && msgAtt.dataUrl && (
                           <button
                             type="button"
@@ -1074,17 +1269,49 @@ export const SocialHub: React.FC<SocialHubProps> = ({
                         {msg.content && (
                           <p className="whitespace-pre-wrap break-words">
                             {renderTextWithLinks(msg.content, isMe)}
+                            {msg.editedAt && (
+                              <span className={`ml-1.5 text-[10px] ${isMe ? 'text-blue-200/80' : 'text-slate-400'}`}>
+                                (edited)
+                              </span>
+                            )}
                           </p>
                         )}
                       </div>
+                      <ChatReactionPills
+                        reactions={msg.reactions}
+                        currentUserId={user.id}
+                        isMe={isMe}
+                        onToggle={(emoji) => void handleReactCircle(msg.id, emoji)}
+                      />
                     </div>
                     {isMe && <UserAvatar avatarUrl={user.avatar_url || msg.author.avatar_url} name={user.nickname} size="sm" />}
                   </div>
                 );
               })
             )}
+            <TypingIndicator typers={circleTypers} />
             <div ref={circleEndRef} />
           </div>
+
+          {circleEditing && (
+            <ChatComposerBanner
+              mode="edit"
+              label="Editing message"
+              snippet={circleEditing.content}
+              onCancel={() => {
+                setCircleEditing(null);
+                setCircleInput('');
+              }}
+            />
+          )}
+          {!circleEditing && circleReply && (
+            <ChatComposerBanner
+              mode="reply"
+              label={`Replying to ${circleReply.authorName}`}
+              snippet={circleReply.snippet}
+              onCancel={() => setCircleReply(null)}
+            />
+          )}
 
           {/* Pending Circle Attachment Preview */}
           {circleAttachment && (
@@ -1134,7 +1361,20 @@ export const SocialHub: React.FC<SocialHubProps> = ({
             <input
               type="text"
               value={circleInput}
-              onChange={(e) => setCircleInput(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                setCircleInput(v);
+                if (!activeCircleId) return;
+                if (!v.trim()) {
+                  void api.setTyping('circle', activeCircleId, false).catch(() => {});
+                  return;
+                }
+                const now = Date.now();
+                if (now - lastCircleTypingRef.current > 1800) {
+                  lastCircleTypingRef.current = now;
+                  void api.setTyping('circle', activeCircleId, true).catch(() => {});
+                }
+              }}
               placeholder={`Message, paste link, or share a file...`}
               maxLength={500}
               className="flex-1 rounded-full border border-slate-200 bg-[#F8FAFC] px-4 py-2.5 text-sm text-slate-900 focus:border-[#0D2558] focus:bg-white focus:outline-none"
@@ -1168,10 +1408,11 @@ export const SocialHub: React.FC<SocialHubProps> = ({
             ) : (
               globalMessages.map((msg) => {
                 const isMe = msg.user_id === user.id;
+                const canModify = isMe || viewerIsDev;
                 const isFriend = friendIdSet.has(msg.user_id);
                 const isPending = pendingOutSet.has(msg.user_id);
                 return (
-                  <div key={msg.id} className={`flex items-end gap-2 ${isMe ? 'justify-end' : 'justify-start'}`}>
+                  <div key={msg.id} className={`group flex items-end gap-2 ${isMe ? 'justify-end' : 'justify-start'}`}>
                     {!isMe && (
                       <button
                         type="button"
@@ -1214,6 +1455,26 @@ export const SocialHub: React.FC<SocialHubProps> = ({
                         {!isMe && isPending && (
                           <span className="text-[10px] font-semibold text-slate-600">Requested</span>
                         )}
+                        <ChatMessageActionBar
+                          isMe={isMe}
+                          canModify={canModify}
+                          canEdit={canModify && Boolean(msg.content)}
+                          onReply={() => {
+                            setGlobalEditing(null);
+                            setGlobalReply({
+                              id: msg.id,
+                              authorName: msg.author.nickname,
+                              snippet: msg.content || msg.attachment?.name || 'Attachment',
+                            });
+                          }}
+                          onEdit={() => {
+                            setGlobalReply(null);
+                            setGlobalEditing({ id: msg.id, content: msg.content });
+                            setGlobalInput(msg.content);
+                          }}
+                          onUnsend={() => void handleUnsendGlobal(msg.id)}
+                          onReact={(emoji) => void handleReactGlobal(msg.id, emoji)}
+                        />
                       </div>
                       <div
                         className={`rounded-2xl px-3.5 py-2 text-sm font-medium leading-snug space-y-2 ${
@@ -1222,6 +1483,7 @@ export const SocialHub: React.FC<SocialHubProps> = ({
                             : 'bg-white text-slate-900 border border-slate-200 rounded-bl-sm shadow-2xs'
                         }`}
                       >
+                        <ChatReplyQuote replyTo={msg.replyTo} isDarkBubble={isMe} />
                         {msg.attachment?.kind === 'image' && msg.attachment.dataUrl && (
                           <button
                             type="button"
@@ -1287,17 +1549,49 @@ export const SocialHub: React.FC<SocialHubProps> = ({
                         {msg.content && (
                           <p className="whitespace-pre-wrap break-words">
                             {renderTextWithLinks(msg.content, isMe)}
+                            {msg.editedAt && (
+                              <span className={`ml-1.5 text-[10px] ${isMe ? 'text-blue-200/80' : 'text-slate-400'}`}>
+                                (edited)
+                              </span>
+                            )}
                           </p>
                         )}
                       </div>
+                      <ChatReactionPills
+                        reactions={msg.reactions}
+                        currentUserId={user.id}
+                        isMe={isMe}
+                        onToggle={(emoji) => void handleReactGlobal(msg.id, emoji)}
+                      />
                     </div>
                     {isMe && <UserAvatar avatarUrl={user.avatar_url || msg.author.avatar_url} name={user.nickname} size="sm" />}
                   </div>
                 );
               })
             )}
+            <TypingIndicator typers={globalTypers} />
             <div ref={globalEndRef} />
           </div>
+
+          {globalEditing && (
+            <ChatComposerBanner
+              mode="edit"
+              label="Editing message"
+              snippet={globalEditing.content}
+              onCancel={() => {
+                setGlobalEditing(null);
+                setGlobalInput('');
+              }}
+            />
+          )}
+          {!globalEditing && globalReply && (
+            <ChatComposerBanner
+              mode="reply"
+              label={`Replying to ${globalReply.authorName}`}
+              snippet={globalReply.snippet}
+              onCancel={() => setGlobalReply(null)}
+            />
+          )}
 
           {/* Global Share Deck Picker */}
           {showGlobalDeckPicker && (
@@ -1390,7 +1684,19 @@ export const SocialHub: React.FC<SocialHubProps> = ({
             <input
               type="text"
               value={globalInput}
-              onChange={(e) => setGlobalInput(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                setGlobalInput(v);
+                if (!v.trim()) {
+                  void api.setTyping('global', '', false).catch(() => {});
+                  return;
+                }
+                const now = Date.now();
+                if (now - lastGlobalTypingRef.current > 1800) {
+                  lastGlobalTypingRef.current = now;
+                  void api.setTyping('global', '', true).catch(() => {});
+                }
+              }}
               placeholder="Say hi, drop a link, photo, file, or deck..."
               maxLength={500}
               className="flex-1 rounded-full border border-slate-200 bg-[#F8FAFC] px-4 py-2.5 text-sm text-slate-900 focus:border-[#0D2558] focus:bg-white focus:outline-none"
@@ -1816,6 +2122,23 @@ export const SocialHub: React.FC<SocialHubProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* Live Shared Circle Deck Viewer Modal (Shows who is studying it right now!) */}
+      {openSharedDeck && (
+        <SharedDeckModal
+          messageId={openSharedDeck.messageId}
+          deck={openSharedDeck.deck}
+          sharedBy={openSharedDeck.sharedBy}
+          initialStudiers={openSharedDeck.studiers}
+          importing={importingId === openSharedDeck.messageId}
+          onImport={() => void handleImportSharedDeck(openSharedDeck.messageId, openSharedDeck.deck)}
+          onOpenProfile={onOpenProfile}
+          onClose={() => {
+            setOpenSharedDeck(null);
+            if (activeCircleId) void loadCircleMessages(activeCircleId);
+          }}
+        />
       )}
 
       {/* Shared Chat Photo Lightbox (Works for Circle Chat & Global Chat) */}

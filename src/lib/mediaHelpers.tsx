@@ -82,6 +82,19 @@ export function formatLastOnline(isOnline?: boolean, lastActiveAt?: string | nul
 
 const URL_REGEX = /(https?:\/\/[^\s<>"']+)/gi;
 
+export const BANNER_PRESETS = [
+  { id: 'gradient:blueprint', label: 'Blueprint', css: 'from-[#091A3E] via-[#0066CC] to-[#1D4ED8]' },
+  { id: 'gradient:sunset', label: 'Sunset', css: 'from-[#F97316] via-[#EC4899] to-[#7C3AED]' },
+  { id: 'gradient:emerald', label: 'Matcha', css: 'from-[#064E3B] via-[#059669] to-[#14B8A6]' },
+  { id: 'gradient:violet', label: 'Midnight', css: 'from-[#1E1B4B] via-[#4F46E5] to-[#7C3AED]' },
+  { id: 'gradient:gold', label: 'Golden', css: 'from-[#78350F] via-[#D97706] to-[#F59E0B]' },
+] as const;
+
+export function getBannerGradientCss(bannerUrl?: string): string {
+  const match = BANNER_PRESETS.find((b) => b.id === bannerUrl);
+  return match ? match.css : BANNER_PRESETS[0].css;
+}
+
 /**
  * Render message or post text with clickable auto-detected URLs.
  */

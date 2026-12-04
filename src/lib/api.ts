@@ -6,6 +6,7 @@ import type {
   CircleBattleView,
   CircleMessageView,
   CircleSummary,
+  CommunityDeck,
   DirectMessage,
   DmConversation,
   FeedComment,
@@ -17,6 +18,7 @@ import type {
   Material,
   PublicProfile,
   QuizData,
+  ReplyPreview,
   SchoolLeaderboardEntry,
   Session,
   SharedDeckPayload,
@@ -27,6 +29,7 @@ import type {
   StudyToolSource,
   Topic,
   TranscriptMessage,
+  TypingUser,
   UsageInfo,
   User,
   UserProfileCardData,
@@ -147,7 +150,12 @@ export const api = {
     });
   },
 
-  updateProfile(updates: { nickname?: string; username?: string }) {
+  updateProfile(updates: {
+    nickname?: string;
+    username?: string;
+    bio?: string;
+    bannerUrl?: string;
+  }) {
     return request<{ user: User; token: string }>('/api/auth/profile', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -375,14 +383,24 @@ export const api = {
   },
 
   getGlobalChat() {
-    return request<{ messages: GlobalChatMessage[] }>('/api/social/global-chat');
+    return request<{ messages: GlobalChatMessage[]; typers?: TypingUser[] }>(
+      '/api/social/global-chat'
+    );
   },
 
-  postGlobalMessage(content: string, attachment?: ChatAttachment | null) {
+  postGlobalMessage(
+    content: string,
+    attachment?: ChatAttachment | null,
+    replyTo?: ReplyPreview | null
+  ) {
     return request<{ message: GlobalChatMessage }>('/api/social/global-chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, attachment: attachment || undefined }),
+      body: JSON.stringify({
+        content,
+        attachment: attachment || undefined,
+        replyTo: replyTo || undefined,
+      }),
     });
   },
 
@@ -410,18 +428,27 @@ export const api = {
   },
 
   getCircleMessages(circleId: string) {
-    return request<{ messages: CircleMessageView[] }>(
+    return request<{ messages: CircleMessageView[]; typers?: TypingUser[] }>(
       `/api/social/circles/${encodeURIComponent(circleId)}/messages`
     );
   },
 
-  postCircleMessage(circleId: string, content: string, attachment?: ChatAttachment | null) {
+  postCircleMessage(
+    circleId: string,
+    content: string,
+    attachment?: ChatAttachment | null,
+    replyTo?: ReplyPreview | null
+  ) {
     return request<{ message: CircleMessageView }>(
       `/api/social/circles/${encodeURIComponent(circleId)}/messages`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content, attachment: attachment || undefined }),
+        body: JSON.stringify({
+          content,
+          attachment: attachment || undefined,
+          replyTo: replyTo || undefined,
+        }),
       }
     );
   },
@@ -443,6 +470,17 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: payload.title, topics: payload.topics }),
     });
+  },
+
+  updateSharedDeckPresence(messageId: string, active: boolean) {
+    return request<{ activeStudiers: PublicProfile[] }>(
+      `/api/social/shared-decks/${encodeURIComponent(messageId)}/presence`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active }),
+      }
+    );
   },
 
   startCircleBattle(
@@ -582,22 +620,114 @@ export const api = {
   },
 
   getDmMessages(partnerId: string) {
-    return request<{ partner: PublicProfile; messages: DirectMessage[] }>(
+    return request<{ partner: PublicProfile; messages: DirectMessage[]; typers?: TypingUser[] }>(
       `/api/social/dms/${encodeURIComponent(partnerId)}`
     );
   },
 
-  sendDmMessage(partnerId: string, content: string, attachment?: ChatAttachment | null) {
+  sendDmMessage(
+    partnerId: string,
+    content: string,
+    attachment?: ChatAttachment | null,
+    replyTo?: ReplyPreview | null
+  ) {
     return request<{ message: DirectMessage }>(`/api/social/dms/${encodeURIComponent(partnerId)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, attachment: attachment || undefined }),
+      body: JSON.stringify({
+        content,
+        attachment: attachment || undefined,
+        replyTo: replyTo || undefined,
+      }),
+    });
+  },
+
+  editChatMessage(scope: 'global' | 'circle' | 'dm', messageId: string, content: string) {
+    return request<{ ok: boolean; content: string; editedAt: string }>(
+      `/api/social/messages/${scope}/${encodeURIComponent(messageId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      }
+    );
+  },
+
+  unsendChatMessage(scope: 'global' | 'circle' | 'dm', messageId: string) {
+    return request<{ ok: boolean }>(
+      `/api/social/messages/${scope}/${encodeURIComponent(messageId)}`,
+      {
+        method: 'DELETE',
+      }
+    );
+  },
+
+  toggleChatReaction(messageId: string, emoji: string) {
+    return request<{ reactions: Record<string, string[]> }>(
+      `/api/social/messages/${encodeURIComponent(messageId)}/react`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ emoji }),
+      }
+    );
+  },
+
+  setTyping(scope: 'global' | 'circle' | 'dm', targetId = '', typing = true) {
+    return request<{ typers: TypingUser[] }>('/api/social/typing', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope, targetId, typing }),
     });
   },
 
   pingPresence() {
     return request<{ ok: boolean; last_active_at: string }>('/api/presence/ping', {
       method: 'POST',
+    });
+  },
+
+  getCommunityDecks(opts: { scope?: 'all' | 'university'; q?: string; sort?: 'stars' | 'newest' } = {}) {
+    const params = new URLSearchParams();
+    if (opts.scope) params.set('scope', opts.scope);
+    if (opts.q) params.set('q', opts.q);
+    if (opts.sort) params.set('sort', opts.sort);
+    return request<{ decks: CommunityDeck[]; institution: string }>(
+      `/api/community/decks?${params.toString()}`
+    );
+  },
+
+  publishCommunityDeck(data: {
+    materialId: string;
+    title?: string;
+    description?: string;
+    subjectTag?: string;
+    visibility: 'public' | 'university';
+  }) {
+    return request<{ deck: CommunityDeck }>('/api/community/decks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+  },
+
+  toggleCommunityDeckStar(deckId: string) {
+    return request<{ starred: boolean }>(
+      `/api/community/decks/${encodeURIComponent(deckId)}/star`,
+      { method: 'POST' }
+    );
+  },
+
+  importCommunityDeck(deckId: string) {
+    return request<{ material: Material; topics: Topic[] }>(
+      `/api/community/decks/${encodeURIComponent(deckId)}/import`,
+      { method: 'POST' }
+    );
+  },
+
+  deleteCommunityDeck(deckId: string) {
+    return request<{ ok: boolean }>(`/api/community/decks/${encodeURIComponent(deckId)}`, {
+      method: 'DELETE',
     });
   },
 };

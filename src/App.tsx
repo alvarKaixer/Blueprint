@@ -78,6 +78,7 @@ import {
   isOfflineBrainReady,
 } from './lib/offlineBrain';
 import { Reveal, ScrollRail, TiltCard } from './lib/motion';
+import { BANNER_PRESETS, compressImageToDataUrl, getBannerGradientCss } from './lib/mediaHelpers';
 import { getLevelProgress } from './lib/levels';
 import { BlueprintWorld3D } from './components/BlueprintWorld3D';
 import { BlueprintGame } from './components/BlueprintGame';
@@ -157,6 +158,8 @@ export default function App() {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [profileNameInput, setProfileNameInput] = useState('');
   const [profileUsernameInput, setProfileUsernameInput] = useState('');
+  const [profileBioInput, setProfileBioInput] = useState('');
+  const [profileBannerInput, setProfileBannerInput] = useState('');
   const [savingProfileName, setSavingProfileName] = useState(false);
   const [profileSavedToast, setProfileSavedToast] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -1202,6 +1205,8 @@ export default function App() {
         onClick={() => {
           setProfileNameInput(user.nickname);
           setProfileUsernameInput(user.username || '');
+          setProfileBioInput(user.bio || '');
+          setProfileBannerInput(user.banner_url || '');
           setProfileError(null);
           setPasswordMsg(null);
           setActiveTab('profile');
@@ -2965,38 +2970,94 @@ export default function App() {
 
           {activeTab === 'profile' && (
             <div className="space-y-6">
-              {/* Account Header Card */}
+              {/* Account Header Card with Live Profile Banner & Bio */}
               <Reveal variant="pop">
-                <div className="rounded-[24px] bg-[#F5F7FB] border border-slate-200/80 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <UserAvatar avatarUrl={user.avatar_url} name={user.nickname} size="lg" />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <h2 className="text-base font-bold text-slate-900 truncate">{user.nickname}</h2>
-                        <DevBadge role={user.role} />
-                      </div>
-                      <p className="text-xs font-medium text-slate-600 truncate">
-                        {user.username ? `@${user.username} · ` : ''}Lv.{levelInfo.level} · {levelInfo.xp} XP
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="btn-bouncy rounded-full bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 px-4 py-2.5 text-xs font-semibold text-rose-600 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                <div className="rounded-[26px] bg-white border border-slate-200/80 overflow-hidden shadow-xs">
+                  <div
+                    className={`relative h-28 sm:h-36 bg-gradient-to-r ${getBannerGradientCss(
+                      user.banner_url
+                    )}`}
                   >
-                    <LogOut className="w-3.5 h-3.5" />
-                    Log Out
-                  </button>
+                    {user.banner_url && user.banner_url.startsWith('data:image/') ? (
+                      <img
+                        src={user.banner_url}
+                        alt="Your profile banner"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div
+                        className="pointer-events-none absolute inset-0 opacity-20"
+                        style={{
+                          backgroundImage:
+                            'linear-gradient(to right, rgba(255,255,255,0.28) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.28) 1px, transparent 1px)',
+                          backgroundSize: '20px 20px',
+                        }}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileNameInput(user.nickname);
+                        setProfileUsernameInput(user.username || '');
+                        setProfileBioInput(user.bio || '');
+                        setProfileBannerInput(user.banner_url || '');
+                        setProfileSubTab('account');
+                      }}
+                      className="btn-bouncy absolute top-3 right-3 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-xs text-white px-3 py-1.5 text-[11px] font-bold cursor-pointer"
+                    >
+                      Edit Banner &amp; Bio
+                    </button>
+                  </div>
+
+                  <div className="px-5 pb-5">
+                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 -mt-9 relative z-10">
+                      <div className="flex items-end gap-3.5 min-w-0">
+                        <div className="rounded-full p-1 bg-white shadow-md shrink-0">
+                          <UserAvatar
+                            avatarUrl={user.avatar_url}
+                            name={user.nickname}
+                            size="lg"
+                            isOnline={true}
+                          />
+                        </div>
+                        <div className="min-w-0 pb-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <h2 className="text-base font-black text-slate-900 truncate">
+                              {user.nickname}
+                            </h2>
+                            <DevBadge role={user.role} />
+                          </div>
+                          <p className="text-xs font-medium text-slate-600 truncate">
+                            {user.username ? `@${user.username} · ` : ''}Lv.{levelInfo.level} ·{' '}
+                            {levelInfo.xp} XP
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="btn-bouncy rounded-full bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 px-4 py-2 text-xs font-semibold text-rose-600 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-end"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        Log Out
+                      </button>
+                    </div>
+
+                    {user.bio && (
+                      <p className="mt-3 text-xs sm:text-[13px] text-slate-700 leading-relaxed whitespace-pre-wrap break-words bg-[#F8FBFF] border border-slate-100 rounded-2xl px-3.5 py-2.5">
+                        {user.bio}
+                      </p>
+                    )}
+                  </div>
                 </div>
               </Reveal>
 
-              {/* Clean Profile Sub-Tabs (Appearance | Account | Password) */}
+              {/* Clean Profile Sub-Tabs (Appearance | Bio & Account | Password) */}
               <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200">
                 {(
                   [
                     { id: 'avatar', label: 'Picture & Skins' },
-                    { id: 'account', label: 'Name & Handle' },
+                    { id: 'account', label: 'Bio, Banner & Handle' },
                     { id: 'password', label: 'Password' },
                   ] as const
                 ).map((t) => (
@@ -3070,6 +3131,8 @@ export default function App() {
                         const res = await api.updateProfile({
                           nickname: cleanName,
                           username: cleanUser || undefined,
+                          bio: profileBioInput.trim(),
+                          bannerUrl: profileBannerInput,
                         });
                         setUser(res.user);
                         if (res.token) setAuthToken(res.token);
@@ -3120,6 +3183,81 @@ export default function App() {
                       <p className="text-[11px] text-slate-500 mt-1">
                         3–24 characters, letters, numbers, or underscores only.
                       </p>
+                    </div>
+
+                    {/* Bio Input */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-xs font-bold text-[#091A3E]">Bio</label>
+                        <span className="text-[10px] font-semibold text-slate-400">
+                          {profileBioInput.length}/240
+                        </span>
+                      </div>
+                      <textarea
+                        value={profileBioInput}
+                        onChange={(e) => setProfileBioInput(e.target.value)}
+                        maxLength={240}
+                        rows={3}
+                        placeholder="Tell everyone about your major, study goals, or favorite coffee spot..."
+                        className="w-full resize-none rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-900 focus:border-[#0D2558] focus:outline-none"
+                      />
+                    </div>
+
+                    {/* Profile Banner Picker (Photo Upload OR Preset Gradients) */}
+                    <div className="space-y-2.5">
+                      <label className="block text-xs font-bold text-[#091A3E]">Profile Banner</label>
+                      <div
+                        className={`relative h-24 rounded-2xl overflow-hidden border border-slate-200 bg-gradient-to-r ${getBannerGradientCss(
+                          profileBannerInput
+                        )}`}
+                      >
+                        {profileBannerInput.startsWith('data:image/') && (
+                          <img
+                            src={profileBannerInput}
+                            alt="Banner preview"
+                            className="w-full h-full object-cover"
+                          />
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="btn-bouncy rounded-full bg-white hover:bg-blue-50 border border-slate-200 hover:border-[#0066CC] px-3.5 py-1.5 text-xs font-bold text-[#0D2558] inline-flex items-center gap-1.5 cursor-pointer">
+                          <Upload className="w-3.5 h-3.5" />
+                          Upload Banner Photo
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file) return;
+                              try {
+                                const compressed = await compressImageToDataUrl(file, 1200, 0.82);
+                                setProfileBannerInput(compressed);
+                                setProfileError(null);
+                              } catch (err) {
+                                setProfileError(
+                                  err instanceof Error ? err.message : 'Could not load banner image.'
+                                );
+                              }
+                            }}
+                          />
+                        </label>
+                        {BANNER_PRESETS.map((b) => (
+                          <button
+                            key={b.id}
+                            type="button"
+                            onClick={() => setProfileBannerInput(b.id)}
+                            title={b.label}
+                            className={`btn-bouncy w-7 h-7 rounded-full bg-gradient-to-br ${b.css} cursor-pointer ${
+                              profileBannerInput === b.id ||
+                              (!profileBannerInput && b.id === 'gradient:blueprint')
+                                ? 'ring-2 ring-offset-2 ring-[#0066CC]'
+                                : ''
+                            }`}
+                          />
+                        ))}
+                      </div>
                     </div>
 
                     {profileError && (

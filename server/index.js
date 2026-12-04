@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { streamSpeechToResponse, synthesizeAudio, warmVoice } from './ttsPool.js';
 
 import {
+  attachProfileExtras,
   createUser,
   createAccount,
   getUser,
@@ -101,6 +102,7 @@ import {
   sendFriendRequest,
   submitBattleScore,
   touchUserPresence,
+  updateSharedDeckPresence,
 } from './socialDb.js';
 import {
   addPostComment,
@@ -112,6 +114,22 @@ import {
   togglePostLike,
 } from './feedDb.js';
 import { getDmConversations, getDmMessages, sendDmMessage } from './dmDb.js';
+import {
+  deleteCommunityDeck,
+  getCommunityDeckById,
+  getCommunityDecks,
+  incrementCommunityDeckImport,
+  publishCommunityDeck,
+  toggleCommunityDeckStar,
+} from './communityDecksDb.js';
+import {
+  dmChannelKey,
+  editChatMessage,
+  getChannelTypers,
+  setChannelTyping,
+  toggleChatReaction,
+  unsendChatMessage,
+} from './chatExtras.js';
 import {
   buildFlashcardsPrompt,
   buildSummaryPrompt,
@@ -382,7 +400,7 @@ app.patch('/api/auth/profile', async (req, res) => {
     const current = await getUser(userId);
     if (!current) return res.status(404).json({ error: 'Account not found.' });
 
-    const { nickname, username } = req.body || {};
+    const { nickname, username, bio, bannerUrl } = req.body || {};
     const updates = {};
 
     if (nickname !== undefined) {
@@ -403,6 +421,20 @@ app.patch('/api/auth/profile', async (req, res) => {
         }
       }
       updates.username = uCheck.username;
+    }
+
+    if (bio !== undefined) {
+      updates.bio = String(bio || '').trim().slice(0, 240);
+    }
+
+    if (bannerUrl !== undefined) {
+      const rawBanner = String(bannerUrl || '').trim();
+      const isPreset = rawBanner === '' || /^gradient:[a-z]+$/.test(rawBanner);
+      const isImg = /^data:image\/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$/.test(rawBanner) && rawBanner.length <= 1500000;
+      if (!isPreset && !isImg) {
+        return res.status(400).json({ error: 'Please pick a preset banner or a smaller banner photo.' });
+      }
+      updates.bannerUrl = rawBanner;
     }
 
     const updated = await updateUserProfile(userId, updates);
@@ -513,7 +545,7 @@ app.get('/api/users/:userId/bootstrap', async (req, res) => {
     ]);
 
     res.json({
-      user: sanitizeUser(user),
+      user: sanitizeUser(attachProfileExtras(user)),
       materials,
       topics,
       sessions,
@@ -1032,10 +1064,12 @@ app.post('/api/social/friends/respond', async (req, res) => {
   }
 });
 
-app.get('/api/social/global-chat', async (_req, res) => {
+app.get('/api/social/global-chat', async (req, res) => {
   try {
+    const userId = resolveAuthUserId(req);
     const messages = await getGlobalMessages(50);
-    res.json({ messages });
+    const typers = getChannelTypers('global', userId);
+    res.json({ messages, typers });
   } catch (err) {
     console.error('[api] global chat error:', err.message);
     res.status(500).json({ error: 'Could not load Global Chat right now.' });
@@ -1046,7 +1080,12 @@ app.post('/api/social/global-chat', async (req, res) => {
   try {
     const userId = resolveAuthUserId(req);
     if (!userId) return res.status(401).json({ error: 'Please log in to chat.' });
-    const message = await postGlobalMessage(userId, req.body?.content, req.body?.attachment || null);
+    const message = await postGlobalMessage(
+      userId,
+      req.body?.content,
+      req.body?.attachment || null,
+      req.body?.replyTo || null
+    );
     res.status(201).json({ message });
   } catch (err) {
     res.status(400).json({ error: err.message || 'Could not send message.' });
@@ -1096,7 +1135,8 @@ app.get('/api/social/circles/:circleId/messages', async (req, res) => {
     const userId = resolveAuthUserId(req);
     if (!userId) return res.status(401).json({ error: 'Please log in first.' });
     const messages = await getCircleMessages(req.params.circleId, 60);
-    res.json({ messages });
+    const typers = getChannelTypers(`circle:${req.params.circleId}`, userId);
+    res.json({ messages, typers });
   } catch (err) {
     res.status(500).json({ error: 'Could not load circle chat right now.' });
   }
@@ -1125,6 +1165,7 @@ app.post('/api/social/circles/:circleId/messages', async (req, res) => {
       kind: 'text',
       content,
       payload: safePayload,
+      replyTo: req.body?.replyTo || null,
     });
     res.status(201).json({ message });
   } catch (err) {
@@ -1158,6 +1199,18 @@ app.post('/api/social/circles/:circleId/share-deck', async (req, res) => {
     res.status(201).json({ message });
   } catch (err) {
     res.status(500).json({ error: 'Could not share deck right now.' });
+  }
+});
+
+app.post('/api/social/shared-decks/:messageId/presence', async (req, res) => {
+  try {
+    const userId = resolveAuthUserId(req);
+    if (!userId) return res.status(401).json({ error: 'Please log in first.' });
+    const active = req.body?.active !== false;
+    const activeStudiers = await updateSharedDeckPresence(req.params.messageId, userId, active);
+    res.json({ activeStudiers });
+  } catch (err) {
+    res.status(500).json({ error: 'Could not update deck presence right now.' });
   }
 });
 
@@ -1442,7 +1495,8 @@ app.get('/api/social/dms/:partnerId', async (req, res) => {
     const userId = resolveAuthUserId(req);
     if (!userId) return res.status(401).json({ error: 'Please log in first.' });
     const data = await getDmMessages(userId, req.params.partnerId, 80);
-    res.json(data);
+    const typers = getChannelTypers(dmChannelKey(userId, req.params.partnerId), userId);
+    res.json({ ...data, typers });
   } catch (err) {
     console.error('[api] GET /social/dms/:partnerId error:', err.message);
     res.status(500).json({ error: 'Could not load conversation right now.' });
@@ -1457,11 +1511,178 @@ app.post('/api/social/dms/:partnerId', async (req, res) => {
       userId,
       req.params.partnerId,
       req.body?.content || '',
-      req.body?.attachment || null
+      req.body?.attachment || null,
+      req.body?.replyTo || null
     );
     res.status(201).json({ message });
   } catch (err) {
     res.status(400).json({ error: err.message || 'Could not send private message.' });
+  }
+});
+
+// ---------- UNIVERSAL CHAT ACTIONS (EDIT, UNSEND, REACT FOR GLOBAL, CIRCLE & DM) ----------
+
+app.patch('/api/social/messages/:scope/:messageId', async (req, res) => {
+  try {
+    const userId = resolveAuthUserId(req);
+    if (!userId) return res.status(401).json({ error: 'Please log in first.' });
+    const actor = await getUser(userId);
+    const result = await editChatMessage(
+      req.params.scope,
+      req.params.messageId,
+      userId,
+      req.body?.content || '',
+      isDevAccount(actor)
+    );
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Could not edit message.' });
+  }
+});
+
+app.delete('/api/social/messages/:scope/:messageId', async (req, res) => {
+  try {
+    const userId = resolveAuthUserId(req);
+    if (!userId) return res.status(401).json({ error: 'Please log in first.' });
+    const actor = await getUser(userId);
+    const result = await unsendChatMessage(
+      req.params.scope,
+      req.params.messageId,
+      userId,
+      isDevAccount(actor)
+    );
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Could not unsend message.' });
+  }
+});
+
+app.post('/api/social/messages/:messageId/react', async (req, res) => {
+  try {
+    const userId = resolveAuthUserId(req);
+    if (!userId) return res.status(401).json({ error: 'Please log in first.' });
+    const reactions = toggleChatReaction(req.params.messageId, userId, req.body?.emoji);
+    res.json({ reactions });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Could not update reaction.' });
+  }
+});
+
+app.post('/api/social/typing', async (req, res) => {
+  try {
+    const userId = resolveAuthUserId(req);
+    if (!userId) return res.status(401).json({ error: 'Please log in first.' });
+    const user = await getUser(userId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+    const scope = String(req.body?.scope || 'global');
+    const targetId = String(req.body?.targetId || '');
+    const channelKey =
+      scope === 'dm'
+        ? dmChannelKey(userId, targetId)
+        : scope === 'circle'
+        ? `circle:${targetId}`
+        : 'global';
+    const typers = setChannelTyping(channelKey, user, req.body?.typing !== false);
+    res.json({ typers });
+  } catch {
+    res.status(500).json({ error: 'Could not update typing status.' });
+  }
+});
+
+// ---------- COMMUNITY DECKS (PUBLIC & UNIVERSITY SHARED NOTES WITH STARS) ----------
+
+app.get('/api/community/decks', async (req, res) => {
+  try {
+    const userId = resolveAuthUserId(req);
+    const viewer = userId ? await getUser(userId) : null;
+    const scope = req.query.scope === 'university' ? 'university' : 'all';
+    const sort = req.query.sort === 'newest' ? 'newest' : 'stars';
+    const q = String(req.query.q || '');
+    const data = await getCommunityDecks(userId, {
+      scope,
+      q,
+      sort,
+      isDev: isDevAccount(viewer),
+    });
+    res.json(data);
+  } catch (err) {
+    console.error('[api] GET /community/decks error:', err.message);
+    res.status(500).json({ error: 'Could not load community decks right now.' });
+  }
+});
+
+app.post('/api/community/decks', async (req, res) => {
+  try {
+    const userId = resolveAuthUserId(req);
+    if (!userId) return res.status(401).json({ error: 'Please log in to share a deck.' });
+    const { materialId, title, description, subjectTag, visibility } = req.body || {};
+    let topicsToShare = req.body?.topics;
+    let finalTitle = title;
+
+    if (materialId) {
+      const { materials, topics } = await getUserMaterialsAndTopics(userId);
+      const mat = materials.find((m) => m.id === materialId);
+      if (!mat) return res.status(404).json({ error: 'Deck not found in your library.' });
+      finalTitle = String(title || mat.title).trim();
+      topicsToShare = topics
+        .filter((t) => t.material_id === mat.id)
+        .map((t) => ({
+          title: t.title,
+          summary: t.summary,
+          key_terms: t.key_terms || [],
+          source_excerpt: t.source_excerpt || '',
+        }));
+    }
+
+    const deck = await publishCommunityDeck(userId, {
+      title: finalTitle,
+      description,
+      subjectTag,
+      visibility,
+      topics: topicsToShare,
+    });
+    res.status(201).json({ deck });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Could not publish deck.' });
+  }
+});
+
+app.post('/api/community/decks/:deckId/star', async (req, res) => {
+  try {
+    const userId = resolveAuthUserId(req);
+    if (!userId) return res.status(401).json({ error: 'Please log in first.' });
+    const result = await toggleCommunityDeckStar(req.params.deckId, userId);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Could not update star.' });
+  }
+});
+
+app.post('/api/community/decks/:deckId/import', async (req, res) => {
+  try {
+    const userId = resolveAuthUserId(req);
+    if (!userId) return res.status(401).json({ error: 'Please log in first.' });
+    const deck = await getCommunityDeckById(req.params.deckId);
+    if (!deck) return res.status(404).json({ error: 'Shared deck not found.' });
+    const rawText = (deck.topics || []).map((t) => `${t.title}\n${t.summary}`).join('\n\n');
+    const created = await createMaterialWithTopics(userId, deck.title, rawText, deck.topics || []);
+    await incrementCommunityDeckImport(deck.id);
+    res.status(201).json(created);
+  } catch (err) {
+    console.error('[api] import community deck error:', err.message);
+    res.status(500).json({ error: 'Could not save deck to your library.' });
+  }
+});
+
+app.delete('/api/community/decks/:deckId', async (req, res) => {
+  try {
+    const userId = resolveAuthUserId(req);
+    if (!userId) return res.status(401).json({ error: 'Please log in first.' });
+    const actor = await getUser(userId);
+    await deleteCommunityDeck(req.params.deckId, userId, isDevAccount(actor));
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Could not delete shared deck.' });
   }
 });
 

@@ -106,20 +106,8 @@ export const DoomscrollFeed: React.FC<DoomscrollFeedProps> = ({
   const [voiceOn, setVoiceOn] = useState(false);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
-  const [wordHighlight, setWordHighlight] = useState(0);
 
   const activeReel = reels[activeIdx];
-
-  // Kinetic subtitle word highlight ticker (TikTok-style pacing!)
-  useEffect(() => {
-    setWordHighlight(0);
-    if (!activeReel) return;
-    const words = activeReel.body.split(/\s+/);
-    const interval = window.setInterval(() => {
-      setWordHighlight((w) => (w + 1) % Math.max(1, words.length));
-    }, 260);
-    return () => window.clearInterval(interval);
-  }, [activeIdx, activeReel]);
 
   // Optional live Fey voice narration on active reel
   useEffect(() => {
@@ -251,7 +239,6 @@ export const DoomscrollFeed: React.FC<DoomscrollFeedProps> = ({
           const isActive = idx === activeIdx;
           const isLiked = Boolean(likedIds[reel.id]);
           const isRevealed = Boolean(revealedIds[reel.id]);
-          const words = reel.body.split(/\s+/);
 
           return (
             <section
@@ -302,18 +289,7 @@ export const DoomscrollFeed: React.FC<DoomscrollFeedProps> = ({
                   </div>
                 ) : (
                   <p className="text-base sm:text-lg font-semibold leading-relaxed text-blue-50">
-                    {words.map((word, wIdx) => (
-                      <span
-                        key={wIdx}
-                        className={
-                          isActive && wIdx === wordHighlight
-                            ? 'bg-sky-300 text-[#091A3E] px-1 rounded-md transition-colors'
-                            : 'transition-colors'
-                        }
-                      >
-                        {word}{' '}
-                      </span>
-                    ))}
+                    {reel.body}
                   </p>
                 )}
 

@@ -278,7 +278,40 @@ export async function updateUserAvatar(userId, avatarUrl) {
   return user;
 }
 
-export async function updateUserProfile(userId, { nickname, username }) {
+function getLocalProfileExtras(userId) {
+  try {
+    const db = readLocalDb();
+    return (db.profile_extras && db.profile_extras[userId]) || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalProfileExtras(userId, patch) {
+  try {
+    const db = readLocalDb();
+    if (!db.profile_extras || typeof db.profile_extras !== 'object') db.profile_extras = {};
+    db.profile_extras[userId] = { ...(db.profile_extras[userId] || {}), ...patch };
+    writeLocalDb(db);
+  } catch {
+    // ignore
+  }
+}
+
+export function attachProfileExtras(user) {
+  if (!user) return null;
+  const extras = getLocalProfileExtras(user.id);
+  return {
+    ...user,
+    bio: user.bio !== undefined && user.bio !== '' ? user.bio : extras.bio || '',
+    banner_url:
+      user.banner_url !== undefined && user.banner_url !== ''
+        ? user.banner_url
+        : extras.banner_url || '',
+  };
+}
+
+export async function updateUserProfile(userId, { nickname, username, bio, bannerUrl }) {
   const updates = {};
   if (nickname !== undefined) {
     updates.nickname = String(nickname || 'Student').trim().slice(0, 40) || 'Student';
@@ -286,21 +319,57 @@ export async function updateUserProfile(userId, { nickname, username }) {
   if (username !== undefined) {
     updates.username = String(username || '').trim().toLowerCase();
   }
+  if (bio !== undefined) {
+    updates.bio = String(bio || '').trim().slice(0, 240);
+  }
+  if (bannerUrl !== undefined) {
+    updates.banner_url = String(bannerUrl || '').trim();
+  }
+
+  // Always mirror bio & banner_url to local extras so it works even before Supabase SQL migration
+  const extrasPatch = {};
+  if (bio !== undefined) extrasPatch.bio = updates.bio;
+  if (bannerUrl !== undefined) extrasPatch.banner_url = updates.banner_url;
+  if (Object.keys(extrasPatch).length > 0) {
+    saveLocalProfileExtras(userId, extrasPatch);
+  }
+
   if (USE_SUPABASE) {
-    const rows = await supabaseFetch('users', {
-      method: 'PATCH',
-      query: `id=eq.${encodeURIComponent(userId)}`,
-      body: updates,
-      prefer: 'return=representation',
-    });
-    return rows?.[0] || null;
+    try {
+      const rows = await supabaseFetch('users', {
+        method: 'PATCH',
+        query: `id=eq.${encodeURIComponent(userId)}`,
+        body: updates,
+        prefer: 'return=representation',
+      });
+      return attachProfileExtras(rows?.[0] || null);
+    } catch (err) {
+      // Fallback if Supabase doesn't have bio/banner_url columns yet
+      if (/bio|banner_url|column|PGRST204/i.test(err.message || '')) {
+        const coreUpdates = {};
+        if (updates.nickname !== undefined) coreUpdates.nickname = updates.nickname;
+        if (updates.username !== undefined) coreUpdates.username = updates.username;
+        if (Object.keys(coreUpdates).length > 0) {
+          const rows = await supabaseFetch('users', {
+            method: 'PATCH',
+            query: `id=eq.${encodeURIComponent(userId)}`,
+            body: coreUpdates,
+            prefer: 'return=representation',
+          });
+          return attachProfileExtras(rows?.[0] || null);
+        }
+        const current = await getUser(userId);
+        return attachProfileExtras(current);
+      }
+      throw err;
+    }
   }
   const db = readLocalDb();
   const user = db.users.find((u) => u.id === userId);
   if (!user) return null;
   Object.assign(user, updates);
   writeLocalDb(db);
-  return user;
+  return attachProfileExtras(user);
 }
 
 export async function updateUserPassword(userId, passwordHash) {

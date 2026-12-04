@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { resolveUserRole } from './auth.js';
+import { hydrateChatMetaList, saveChatReplyMeta } from './chatExtras.js';
 import {
+  attachProfileExtras,
   getUser,
   isSupabaseEnabled,
   readLocalDb,
@@ -38,8 +40,45 @@ export function computeLevelInfo(xpRaw = 0) {
 
 const ONLINE_WINDOW_MS = 90 * 1000; // Active within last 90 seconds = Online
 const DB_PRESENCE_THROTTLE_MS = 60 * 1000;
+const DECK_PRESENCE_WINDOW_MS = 35 * 1000; // Active in shared deck within last 35s
 const presenceMemory = new Map(); // userId -> timestampMs
 const lastDbPersist = new Map(); // userId -> timestampMs
+const deckPresenceMap = new Map(); // messageId -> Map<userId, timestampMs>
+
+export async function updateSharedDeckPresence(messageId, userId, active = true) {
+  if (!messageId || !userId) return [];
+  let bucket = deckPresenceMap.get(messageId);
+  if (!bucket) {
+    bucket = new Map();
+    deckPresenceMap.set(messageId, bucket);
+  }
+  const now = Date.now();
+  if (active) {
+    bucket.set(userId, now);
+  } else {
+    bucket.delete(userId);
+  }
+  // Prune stale entries
+  for (const [uid, ts] of bucket.entries()) {
+    if (now - ts > DECK_PRESENCE_WINDOW_MS) bucket.delete(uid);
+  }
+  const activeIds = Array.from(bucket.keys());
+  if (!activeIds.length) return [];
+  const userMap = await getUsersByIds(activeIds);
+  return activeIds.map((uid) => toPublicProfile(userMap.get(uid))).filter(Boolean);
+}
+
+function getActiveDeckUserIds(messageId) {
+  const bucket = deckPresenceMap.get(messageId);
+  if (!bucket) return [];
+  const now = Date.now();
+  const ids = [];
+  for (const [uid, ts] of bucket.entries()) {
+    if (now - ts <= DECK_PRESENCE_WINDOW_MS) ids.push(uid);
+    else bucket.delete(uid);
+  }
+  return ids;
+}
 
 export function touchUserPresence(userId) {
   if (!userId) return;
@@ -73,8 +112,9 @@ export function touchUserPresence(userId) {
   }
 }
 
-export function toPublicProfile(user) {
-  if (!user) return null;
+export function toPublicProfile(rawUser) {
+  if (!rawUser) return null;
+  const user = attachProfileExtras(rawUser);
   const { level, rankTitle, xp } = computeLevelInfo(user.xp || 0);
   const memMs = presenceMemory.get(user.id) || 0;
   const dbMs = user.last_active_at ? new Date(user.last_active_at).getTime() : 0;
@@ -85,6 +125,8 @@ export function toPublicProfile(user) {
     username: user.username || undefined,
     nickname: user.nickname || user.username || 'Student',
     avatar_url: user.avatar_url || '',
+    bio: user.bio || '',
+    banner_url: user.banner_url || '',
     role: resolveUserRole(user),
     institution: user.institution || '',
     education_level: user.education_level || '',
@@ -328,20 +370,22 @@ export async function getGlobalMessages(limit = 50) {
   }
 
   const userMap = await getUsersByIds(rows.map((r) => r.user_id));
-  return rows.map((r) => ({
-    ...r,
-    author: toPublicProfile(userMap.get(r.user_id)) || {
-      id: r.user_id,
-      nickname: 'Student',
-      xp: 0,
-      battles_won: 0,
-      level: 1,
-      rankTitle: 'Apprentice Drafter',
-    },
-  }));
+  return hydrateChatMetaList(
+    rows.map((r) => ({
+      ...r,
+      author: toPublicProfile(userMap.get(r.user_id)) || {
+        id: r.user_id,
+        nickname: 'Student',
+        xp: 0,
+        battles_won: 0,
+        level: 1,
+        rankTitle: 'Apprentice Drafter',
+      },
+    }))
+  );
 }
 
-export async function postGlobalMessage(userId, content, attachment = null) {
+export async function postGlobalMessage(userId, content, attachment = null, replyTo = null) {
   const clean = String(content || '').trim().slice(0, 500);
   if (!clean && !attachment) throw new Error('Message cannot be empty.');
   const safeAttachment =
@@ -395,8 +439,9 @@ export async function postGlobalMessage(userId, content, attachment = null) {
     writeLocalDb(db);
   }
 
+  const savedReply = replyTo ? saveChatReplyMeta(row.id, replyTo) : null;
   const author = toPublicProfile(await getUser(userId));
-  return { ...row, author };
+  return { ...row, author, replyTo: savedReply, reactions: {} };
 }
 
 // ---------- CIRCLES (GROUP CHATS) ----------
@@ -523,28 +568,43 @@ export async function getCircleMessages(circleId, limit = 60) {
       .slice(-limit);
   }
 
-  // Hydrate embedded battles if any
+  // Hydrate embedded battles & live shared-deck studiers if any
   const battleIds = rows
     .filter((r) => r.kind === 'battle' && r.payload?.battleId)
     .map((r) => r.payload.battleId);
+  const deckStudierIds = rows
+    .filter((r) => r.kind === 'deck')
+    .flatMap((r) => getActiveDeckUserIds(r.id));
   const battlesMap = await getBattlesWithEntriesByIds(battleIds);
-  const userMap = await getUsersByIds(rows.map((r) => r.user_id));
+  const userMap = await getUsersByIds([...rows.map((r) => r.user_id), ...deckStudierIds]);
 
-  return rows.map((r) => ({
-    ...r,
-    author: toPublicProfile(userMap.get(r.user_id)) || {
-      id: r.user_id,
-      nickname: 'Student',
-      xp: 0,
-      battles_won: 0,
-      level: 1,
-      rankTitle: 'Apprentice Drafter',
-    },
-    battle: r.kind === 'battle' && r.payload?.battleId ? battlesMap.get(r.payload.battleId) || null : null,
-  }));
+  return hydrateChatMetaList(
+    rows.map((r) => ({
+      ...r,
+      author: toPublicProfile(userMap.get(r.user_id)) || {
+        id: r.user_id,
+        nickname: 'Student',
+        xp: 0,
+        battles_won: 0,
+        level: 1,
+        rankTitle: 'Apprentice Drafter',
+      },
+      battle: r.kind === 'battle' && r.payload?.battleId ? battlesMap.get(r.payload.battleId) || null : null,
+      activeStudiers:
+        r.kind === 'deck'
+          ? getActiveDeckUserIds(r.id)
+              .map((uid) => toPublicProfile(userMap.get(uid)))
+              .filter(Boolean)
+          : undefined,
+    }))
+  );
 }
 
-export async function postCircleMessage(circleId, userId, { kind = 'text', content = '', payload = null }) {
+export async function postCircleMessage(
+  circleId,
+  userId,
+  { kind = 'text', content = '', payload = null, replyTo = null }
+) {
   const cleanContent = String(content || '').trim().slice(0, 500);
   let row;
   if (isSupabaseEnabled()) {
@@ -569,8 +629,9 @@ export async function postCircleMessage(circleId, userId, { kind = 'text', conte
     writeLocalDb(db);
   }
 
+  const savedReply = replyTo ? saveChatReplyMeta(row.id, replyTo) : null;
   const author = toPublicProfile(await getUser(userId));
-  return { ...row, author };
+  return { ...row, author, replyTo: savedReply, reactions: {} };
 }
 
 // ---------- CIRCLE BATTLES (1v1 & GROUP) ----------

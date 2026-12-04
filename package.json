@@ -1,6 +1,7 @@
 {
-  "name": "blueprint-study-companion",
-  "version": "1.0.0",
+  "name": "the-blueprint",
+  "description": "The Blueprint — Social study companion with Fey, 24h stories, community decks, DMs, Study Reels, Blueprint Tower, and a 3D Flip-Clock Pomodoro.",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -32,7 +33,6 @@
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
-    "pngjs": "^7.0.0",
     "tailwindcss": "^4.0.9",
     "typescript": "^5.7.3",
     "vite": "^6.2.0"

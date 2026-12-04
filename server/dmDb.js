@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { hydrateChatMetaList, saveChatReplyMeta } from './chatExtras.js';
 import {
   getUser,
   isSupabaseEnabled,
@@ -137,15 +138,23 @@ export async function getDmMessages(userId, partnerId, limit = 80) {
 
   const userMap = await getUsersMap([userId, partnerId]);
   const partner = toPublicProfile(userMap.get(partnerId)) || FALLBACK_USER(partnerId);
-  const messages = rows.map((m) => ({
-    ...m,
-    sender: toPublicProfile(userMap.get(m.sender_id)) || FALLBACK_USER(m.sender_id),
-  }));
+  const messages = hydrateChatMetaList(
+    rows.map((m) => ({
+      ...m,
+      sender: toPublicProfile(userMap.get(m.sender_id)) || FALLBACK_USER(m.sender_id),
+    }))
+  );
 
   return { partner, messages };
 }
 
-export async function sendDmMessage(senderId, recipientId, content = '', attachment = null) {
+export async function sendDmMessage(
+  senderId,
+  recipientId,
+  content = '',
+  attachment = null,
+  replyTo = null
+) {
   if (!recipientId || senderId === recipientId) {
     throw new Error('Pick another student to message.');
   }
@@ -196,6 +205,7 @@ export async function sendDmMessage(senderId, recipientId, content = '', attachm
     writeLocalDb(db);
   }
 
+  const savedReply = replyTo ? saveChatReplyMeta(row.id, replyTo) : null;
   const sender = toPublicProfile(await getUser(senderId)) || FALLBACK_USER(senderId);
-  return { ...row, sender };
+  return { ...row, sender, replyTo: savedReply, reactions: {} };
 }

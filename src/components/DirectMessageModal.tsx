@@ -23,10 +23,19 @@ import type {
   DirectMessage,
   Material,
   PublicProfile,
+  ReplyPreview,
   SharedDeckPayload,
   Topic,
+  TypingUser,
   User,
 } from '../types';
+import {
+  ChatComposerBanner,
+  ChatMessageActionBar,
+  ChatReactionPills,
+  ChatReplyQuote,
+  TypingIndicator,
+} from './ChatMessageActions';
 import { DevBadge, UserAvatar } from './UserAvatar';
 
 interface DirectMessageModalProps {
@@ -58,6 +67,14 @@ export const DirectMessageModal: React.FC<DirectMessageModalProps> = ({
   const [importingId, setImportingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [replyingTo, setReplyingTo] = useState<ReplyPreview | null>(null);
+  const [editingMsg, setEditingMsg] = useState<{ id: string; content: string } | null>(null);
+  const [typers, setTypers] = useState<TypingUser[]>([]);
+  const lastTypingPingRef = useRef(0);
+
+  const viewerIsDev =
+    String(currentUser.role || '').toLowerCase() === 'dev' ||
+    String(currentUser.username || '').toLowerCase() === 'kaixeralvar';
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -69,6 +86,7 @@ export const DirectMessageModal: React.FC<DirectMessageModalProps> = ({
         const res = await api.getDmMessages(partnerId);
         setPartner(res.partner);
         setMessages(res.messages || []);
+        setTypers(res.typers || []);
       } catch (err) {
         if (!silent) {
           setError(err instanceof ApiError ? err.message : 'Could not load messages.');
@@ -82,9 +100,12 @@ export const DirectMessageModal: React.FC<DirectMessageModalProps> = ({
 
   useEffect(() => {
     void loadMessages(false);
-    const timer = window.setInterval(() => void loadMessages(true), 3500);
-    return () => window.clearInterval(timer);
-  }, [loadMessages]);
+    const timer = window.setInterval(() => void loadMessages(true), 2200);
+    return () => {
+      window.clearInterval(timer);
+      void api.setTyping('dm', partnerId, false).catch(() => {});
+    };
+  }, [loadMessages, partnerId]);
 
   useEffect(() => {
     if (!loading) {
@@ -125,19 +146,59 @@ export const DirectMessageModal: React.FC<DirectMessageModalProps> = ({
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = input.trim();
+    if (editingMsg) {
+      if (!text || sending) return;
+      setSending(true);
+      setError(null);
+      try {
+        const res = await api.editChatMessage('dm', editingMsg.id, text);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === editingMsg.id ? { ...m, content: res.content, editedAt: res.editedAt } : m
+          )
+        );
+        setEditingMsg(null);
+        setInput('');
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : 'Could not edit message.');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     if ((!text && !attachment) || sending) return;
     setSending(true);
     setError(null);
     try {
-      const { message } = await api.sendDmMessage(partnerId, text, attachment);
+      const { message } = await api.sendDmMessage(partnerId, text, attachment, replyingTo);
       setMessages((prev) => [...prev, message]);
       setInput('');
       setAttachment(null);
+      setReplyingTo(null);
+      void api.setTyping('dm', partnerId, false).catch(() => {});
       window.setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not send message.');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleUnsend = async (msgId: string) => {
+    setMessages((prev) => prev.filter((m) => m.id !== msgId));
+    try {
+      await api.unsendChatMessage('dm', msgId);
+    } catch {
+      void loadMessages(true);
+    }
+  };
+
+  const handleReact = async (msgId: string, emoji: string) => {
+    try {
+      const { reactions } = await api.toggleChatReaction(msgId, emoji);
+      setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, reactions } : m)));
+    } catch {
+      // ignore
     }
   };
 
@@ -262,10 +323,11 @@ export const DirectMessageModal: React.FC<DirectMessageModalProps> = ({
           ) : (
             messages.map((msg) => {
               const isMe = msg.sender_id === currentUser.id;
+              const canModify = isMe || viewerIsDev;
               return (
                 <div
                   key={msg.id}
-                  className={`flex items-end gap-2 ${isMe ? 'justify-end' : 'justify-start'}`}
+                  className={`group flex items-end gap-2 ${isMe ? 'justify-end' : 'justify-start'}`}
                 >
                   {!isMe && (
                     <UserAvatar
@@ -275,6 +337,28 @@ export const DirectMessageModal: React.FC<DirectMessageModalProps> = ({
                     />
                   )}
                   <div className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} max-w-[78%]`}>
+                    <div className="mb-1">
+                      <ChatMessageActionBar
+                        isMe={isMe}
+                        canModify={canModify}
+                        canEdit={canModify && Boolean(msg.content)}
+                        onReply={() => {
+                          setEditingMsg(null);
+                          setReplyingTo({
+                            id: msg.id,
+                            authorName: msg.sender.nickname,
+                            snippet: msg.content || msg.attachment?.name || 'Attachment',
+                          });
+                        }}
+                        onEdit={() => {
+                          setReplyingTo(null);
+                          setEditingMsg({ id: msg.id, content: msg.content });
+                          setInput(msg.content);
+                        }}
+                        onUnsend={() => void handleUnsend(msg.id)}
+                        onReact={(emoji) => void handleReact(msg.id, emoji)}
+                      />
+                    </div>
                     <div
                       className={`rounded-2xl px-3.5 py-2 text-sm font-medium leading-snug space-y-2 ${
                         isMe
@@ -282,6 +366,7 @@ export const DirectMessageModal: React.FC<DirectMessageModalProps> = ({
                           : 'bg-white text-slate-900 border border-slate-200 rounded-bl-sm shadow-2xs'
                       }`}
                     >
+                      <ChatReplyQuote replyTo={msg.replyTo} isDarkBubble={isMe} />
                       {msg.attachment?.kind === 'image' && msg.attachment.dataUrl && (
                         <button
                           type="button"
@@ -347,8 +432,15 @@ export const DirectMessageModal: React.FC<DirectMessageModalProps> = ({
                         </p>
                       )}
                     </div>
+                    <ChatReactionPills
+                      reactions={msg.reactions}
+                      currentUserId={currentUser.id}
+                      isMe={isMe}
+                      onToggle={(emoji) => void handleReact(msg.id, emoji)}
+                    />
                     <span className="text-[10px] text-slate-400 mt-0.5 px-1">
                       {formatRelativeTime(msg.created_at)}
+                      {msg.editedAt ? ' · edited' : ''}
                     </span>
                   </div>
                   {isMe && (
@@ -362,6 +454,7 @@ export const DirectMessageModal: React.FC<DirectMessageModalProps> = ({
               );
             })
           )}
+          <TypingIndicator typers={typers} />
           <div ref={endRef} />
         </div>
 
@@ -371,6 +464,27 @@ export const DirectMessageModal: React.FC<DirectMessageModalProps> = ({
             <p className="text-xs font-bold text-rose-600 bg-rose-50 rounded-xl px-3 py-1.5">
               {error}
             </p>
+          )}
+
+          {editingMsg && (
+            <ChatComposerBanner
+              mode="edit"
+              label="Editing message"
+              snippet={editingMsg.content}
+              onCancel={() => {
+                setEditingMsg(null);
+                setInput('');
+              }}
+            />
+          )}
+
+          {!editingMsg && replyingTo && (
+            <ChatComposerBanner
+              mode="reply"
+              label={`Replying to ${replyingTo.authorName}`}
+              snippet={replyingTo.snippet}
+              onCancel={() => setReplyingTo(null)}
+            />
           )}
 
           {showDeckPicker && (
@@ -462,7 +576,19 @@ export const DirectMessageModal: React.FC<DirectMessageModalProps> = ({
             <input
               type="text"
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                setInput(v);
+                if (!v.trim()) {
+                  void api.setTyping('dm', partnerId, false).catch(() => {});
+                  return;
+                }
+                const now = Date.now();
+                if (now - lastTypingPingRef.current > 1800) {
+                  lastTypingPingRef.current = now;
+                  void api.setTyping('dm', partnerId, true).catch(() => {});
+                }
+              }}
               placeholder={`Message ${partner?.nickname || ''}...`}
               maxLength={1000}
               className="flex-1 rounded-full border border-slate-200 bg-[#F8FAFC] px-4 py-2.5 text-sm text-slate-900 focus:border-[#0D2558] focus:bg-white focus:outline-none"

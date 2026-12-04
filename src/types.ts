@@ -6,7 +6,8 @@ export interface User {
   nickname: string;
   bio?: string;
   avatar_url?: string;
-  role?: 'user' | 'dev';
+  banner_url?: string;
+  role?: 'user' | 'vip' | 'mod' | 'verified' | 'dev';
   age?: number | null;
   education_level?: string;
   year_or_grade?: string;
@@ -163,7 +164,9 @@ export interface PublicProfile {
   username?: string;
   nickname: string;
   avatar_url?: string;
-  role?: 'user' | 'dev';
+  bio?: string;
+  banner_url?: string;
+  role?: 'user' | 'vip' | 'mod' | 'verified' | 'dev';
   institution?: string;
   education_level?: string;
   year_or_grade?: string;
@@ -193,11 +196,26 @@ export interface ChatAttachment {
   deck?: SharedDeckPayload;
 }
 
+export interface ReplyPreview {
+  id: string;
+  authorName: string;
+  snippet: string;
+}
+
+export interface TypingUser {
+  id: string;
+  nickname: string;
+  avatar_url?: string;
+}
+
 export interface GlobalChatMessage {
   id: string;
   user_id: string;
   content: string;
   attachment?: ChatAttachment | null;
+  replyTo?: ReplyPreview | null;
+  reactions?: Record<string, string[]>;
+  editedAt?: string | null;
   created_at: string;
   author: PublicProfile;
 }
@@ -258,6 +276,10 @@ export interface CircleMessageView {
   created_at: string;
   author: PublicProfile;
   battle?: CircleBattleView | null;
+  activeStudiers?: PublicProfile[];
+  replyTo?: ReplyPreview | null;
+  reactions?: Record<string, string[]>;
+  editedAt?: string | null;
 }
 
 export interface FeedComment {
@@ -298,6 +320,9 @@ export interface DirectMessage {
   recipient_id: string;
   content: string;
   attachment?: ChatAttachment | null;
+  replyTo?: ReplyPreview | null;
+  reactions?: Record<string, string[]>;
+  editedAt?: string | null;
   created_at: string;
   sender: PublicProfile;
 }
@@ -308,6 +333,22 @@ export interface DmConversation {
   lastSenderId: string;
   lastAt: string;
   messageCount: number;
+}
+
+export interface CommunityDeck {
+  id: string;
+  user_id: string;
+  title: string;
+  description: string;
+  subject_tag: string;
+  visibility: 'public' | 'university';
+  institution: string;
+  topics: SharedDeckPayload['topics'];
+  imports_count: number;
+  starsCount: number;
+  starredByMe: boolean;
+  created_at: string;
+  author: PublicProfile;
 }
 
 export interface UserStory {

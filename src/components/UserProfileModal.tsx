@@ -20,7 +20,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
-import { formatLastOnline, formatRelativeTime } from '../lib/mediaHelpers';
+import { formatLastOnline, formatRelativeTime, getBannerGradientCss } from '../lib/mediaHelpers';
 import type { User, UserProfileCardData } from '../types';
 import { DevBadge, UserAvatar } from './UserAvatar';
 
@@ -164,16 +164,28 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
         {/* Scrollable Modal Content (Cover + Overlapping Avatar inside same flow so zero clipping!) */}
         <div className="overflow-y-auto">
-          {/* Blueprint Cover Header */}
-          <div className="relative h-24 bg-gradient-to-r from-[#091A3E] via-[#0066CC] to-[#1D4ED8]">
-            <div
-              className="pointer-events-none absolute inset-0 opacity-20"
-              style={{
-                backgroundImage:
-                  'linear-gradient(to right, rgba(255,255,255,0.28) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.28) 1px, transparent 1px)',
-                backgroundSize: '20px 20px',
-              }}
-            />
+          {/* Blueprint / Custom Profile Banner Header */}
+          <div
+            className={`relative h-28 sm:h-32 overflow-hidden bg-gradient-to-r ${getBannerGradientCss(
+              data?.profile.banner_url
+            )}`}
+          >
+            {data?.profile.banner_url && data.profile.banner_url.startsWith('data:image/') ? (
+              <img
+                src={data.profile.banner_url}
+                alt="Profile banner"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div
+                className="pointer-events-none absolute inset-0 opacity-20"
+                style={{
+                  backgroundImage:
+                    'linear-gradient(to right, rgba(255,255,255,0.28) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.28) 1px, transparent 1px)',
+                  backgroundSize: '20px 20px',
+                }}
+              />
+            )}
           </div>
 
           <div className="px-5 pb-6 space-y-4">
@@ -289,6 +301,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     {formatLastOnline(data.profile.is_online, data.profile.last_active_at)}
                   </span>
                 </div>
+
+                {/* User Bio */}
+                {data.profile.bio && (
+                  <p className="mt-2.5 text-[13px] text-slate-700 leading-relaxed whitespace-pre-wrap break-words bg-[#F8FBFF] border border-slate-100 rounded-2xl px-3.5 py-2.5">
+                    {data.profile.bio}
+                  </p>
+                )}
 
                 {(data.profile.institution || data.profile.course || data.profile.year_or_grade) && (
                   <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
