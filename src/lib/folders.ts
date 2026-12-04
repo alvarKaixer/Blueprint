@@ -119,61 +119,11 @@ export function saveFolderState(userId: string, state: FolderState): void {
 
 export function ensureStarterFolder(
   state: FolderState,
-  topics: Topic[],
-  materials: Material[]
+  _topics: Topic[],
+  _materials: Material[]
 ): { state: FolderState; changed: boolean } {
-  if (state.seeded || state.folders.length > 0 || topics.length === 0) {
-    return { state, changed: false };
-  }
-
-  const bioRegex = /biology|photosynthesis|mitosis|cell/i;
-  const bioTopics = topics.filter(
-    (t) => bioRegex.test(t.title) || bioRegex.test(t.summary)
-  );
-  const bioMaterials = materials.filter((m) => bioRegex.test(m.title));
-
-  let starterName = 'General';
-  let starterTopics: Topic[] = [];
-
-  if (bioTopics.length > 0 || bioMaterials.length > 0) {
-    starterName = 'Biology';
-    const bioMaterialIds = new Set(bioMaterials.map((m) => m.id));
-    starterTopics = topics.filter(
-      (t) =>
-        bioRegex.test(t.title) ||
-        bioRegex.test(t.summary) ||
-        bioMaterialIds.has(t.material_id)
-    );
-  } else if (materials.length === 1) {
-    starterName = materials[0].title.trim() || 'General';
-    starterTopics = topics;
-  } else if (materials.length > 1) {
-    starterName = materials[0].title.trim() || 'General';
-    starterTopics = topics.filter((t) => t.material_id === materials[0].id);
-  } else {
-    starterTopics = topics;
-  }
-
-  const folder: SubjectFolder = {
-    id: `folder-${crypto.randomUUID()}`,
-    name: starterName,
-    color: 'blue',
-    created_at: new Date().toISOString(),
-  };
-
-  const nextTopicFolders = { ...state.topicFolders };
-  for (const t of starterTopics) {
-    nextTopicFolders[t.id] = folder.id;
-  }
-
-  return {
-    state: {
-      folders: [folder],
-      topicFolders: nextTopicFolders,
-      seeded: true,
-    },
-    changed: true,
-  };
+  // New accounts start completely clean with zero auto-created starter subjects
+  return { state, changed: false };
 }
 
 export function createFolder(

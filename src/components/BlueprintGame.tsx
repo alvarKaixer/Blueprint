@@ -22,9 +22,11 @@ import { TiltCard, playGameSfx } from '../lib/motion';
 
 interface BlueprintGameProps {
   deck: BlueprintGameDeck;
+  battleLabel?: string;
   onExit: () => void;
   onImportNew: () => void;
   onReplay: () => void;
+  onFinish?: (stats: { score: number; accuracy: number; bestCombo: number }) => void;
 }
 
 interface FloorBlock {
@@ -70,9 +72,11 @@ function seededShuffle<T>(arr: T[], seed: string): T[] {
 
 export const BlueprintGame: React.FC<BlueprintGameProps> = ({
   deck,
+  battleLabel,
   onExit,
   onImportNew,
   onReplay,
+  onFinish,
 }) => {
   const rounds = deck.rounds || [];
   const totalRounds = rounds.length;
@@ -101,9 +105,18 @@ export const BlueprintGame: React.FC<BlueprintGameProps> = ({
   const [matchedPairs, setMatchedPairs] = useState<Record<number, number>>({});
   const [wireMistakes, setWireMistakes] = useState(0);
   const [wrongWireFlash, setWrongWireFlash] = useState<number | null>(null);
+  const [reportedFinish, setReportedFinish] = useState(false);
 
   const isFinished = roundIdx >= totalRounds || hearts <= 0;
   const currentRound: GameRound | undefined = !isFinished ? rounds[roundIdx] : undefined;
+
+  useEffect(() => {
+    if (isFinished && !reportedFinish) {
+      setReportedFinish(true);
+      const finalAcc = totalRounds > 0 ? Math.round((correctCount / totalRounds) * 100) : 0;
+      onFinish?.({ score, accuracy: finalAcc, bestCombo: Math.max(1, bestCombo) });
+    }
+  }, [isFinished, reportedFinish, totalRounds, correctCount, score, bestCombo, onFinish]);
 
   // Shuffled right-hand matches for wire round
   const shuffledMatches = useMemo(() => {
@@ -377,7 +390,7 @@ export const BlueprintGame: React.FC<BlueprintGameProps> = ({
           </button>
           <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-widest text-sky-300/90">
-              Floor {roundIdx + 1} of {totalRounds}
+              {battleLabel ? `${battleLabel} · ` : ''}Floor {roundIdx + 1} of {totalRounds}
             </p>
             <h1 className="text-base sm:text-lg font-bold text-white truncate">{deck.title}</h1>
           </div>

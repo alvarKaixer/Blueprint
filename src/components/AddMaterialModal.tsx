@@ -42,7 +42,26 @@ export const AddMaterialModal: React.FC<AddMaterialModalProps> = ({
   const [newFolderColor, setNewFolderColor] = useState<FolderColor>('blue');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleDroppedFile = (dropped: File | undefined) => {
+    if (!dropped) return;
+    const name = dropped.name.toLowerCase();
+    const ok =
+      name.endsWith('.pdf') ||
+      name.endsWith('.pptx') ||
+      dropped.type === 'application/pdf' ||
+      dropped.type.includes('presentation') ||
+      ['image/jpeg', 'image/png', 'image/webp'].includes(dropped.type);
+    if (!ok) {
+      setError('Please drop a JPG, PNG, WebP photo, PDF, or PowerPoint (.pptx) file.');
+      return;
+    }
+    setTab('media');
+    setFile(dropped);
+    setError(null);
+  };
 
   const handleQuickCreateFolder = () => {
     const clean = newFolderName.trim();
@@ -173,7 +192,7 @@ export const AddMaterialModal: React.FC<AddMaterialModalProps> = ({
               }`}
             >
               <ImageIcon className="w-3.5 h-3.5" />
-              Photo or PDF
+              Photo, PDF or PPT
             </button>
           </div>
         </div>
@@ -324,7 +343,7 @@ export const AddMaterialModal: React.FC<AddMaterialModalProps> = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/jpeg,image/png,image/webp,application/pdf"
+                accept="image/jpeg,image/png,image/webp,application/pdf,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
                 className="hidden"
                 onChange={(e) => {
                   const chosen = e.target.files?.[0] || null;
@@ -336,22 +355,49 @@ export const AddMaterialModal: React.FC<AddMaterialModalProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="w-full rounded-2xl border border-slate-200 bg-[#F8FAFC] hover:bg-slate-100/70 p-8 flex flex-col items-center justify-center text-center transition-colors cursor-pointer"
+                onDragEnter={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDragging(true);
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDragging(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDragging(false);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDragging(false);
+                  handleDroppedFile(e.dataTransfer?.files?.[0]);
+                }}
+                className={`w-full rounded-2xl border-2 border-dashed p-8 flex flex-col items-center justify-center text-center transition-all cursor-pointer ${
+                  isDragging
+                    ? 'border-[#0D2558] bg-sky-100/70 scale-[1.01]'
+                    : 'border-slate-300 bg-[#F8FAFC] hover:bg-slate-100/70 hover:border-[#0D2558]'
+                }`}
               >
                 <div className="w-11 h-11 rounded-full bg-white shadow-xs text-[#0D2558] flex items-center justify-center mb-3">
                   <UploadCloud className="w-5 h-5" />
                 </div>
-                {file ? (
+                {isDragging ? (
+                  <p className="text-sm font-bold text-[#0D2558]">Drop your file right here!</p>
+                ) : file ? (
                   <>
                     <p className="text-sm font-semibold text-slate-900">{file.name}</p>
                     <p className="text-xs text-slate-500 mt-1">
-                      {(file.size / 1024 / 1024).toFixed(2)} MB — Tap to change
+                      {(file.size / 1024 / 1024).toFixed(2)} MB — Tap or drop another to change
                     </p>
                   </>
                 ) : (
                   <>
-                    <p className="text-sm font-semibold text-slate-900">Choose a photo or PDF</p>
-                    <p className="text-xs text-slate-500 mt-1">JPG, PNG, WebP, or PDF up to 10 MB</p>
+                    <p className="text-sm font-semibold text-slate-900">Drop or choose a photo, PDF, or PowerPoint</p>
+                    <p className="text-xs text-slate-500 mt-1">JPG, PNG, WebP, PDF, or .pptx up to 50 MB</p>
                   </>
                 )}
               </button>

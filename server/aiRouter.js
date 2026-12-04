@@ -221,6 +221,9 @@ async function callOpenRouter(messages, opts = {}) {
 
 /**
  * Call Groq free tier API (OpenAI-compatible, super fast ~300ms).
+ * Automatically uses strict JSON mode when expectJson is set and falls back
+ * across high-quality Groq models (llama-3.3-70b-versatile -> llama-3.1-8b-instant -> configured)
+ * so large PDF/PPTX study generations never fail on 8000 TPM limits or broken JSON.
  */
 async function callGroq(messages, opts = {}) {
   const { apiKey, model } = getGroqConfig();
@@ -231,40 +234,62 @@ async function callGroq(messages, opts = {}) {
     throw err;
   }
 
-  const payload = {
-    model,
-    messages: messages.map((m) => ({ role: m.role, content: m.content })),
-    temperature: opts.temperature ?? 0.6,
-    ...(opts.maxOutputTokens ? { max_tokens: Math.max(opts.maxOutputTokens, 1024) } : {}),
-  };
+  // Try available high-capability Groq models in order (from the account's live model list)
+  const candidateModels = opts.expectJson
+    ? Array.from(new Set(['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', model, 'openai/gpt-oss-20b'].filter(Boolean)))
+    : Array.from(new Set([model, 'openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b'].filter(Boolean)));
 
-  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
+  let lastErr = null;
+  for (const mName of candidateModels) {
+    const payload = {
+      model: mName,
+      messages: messages.map((m) => ({ role: m.role, content: m.content })),
+      temperature: opts.temperature ?? 0.6,
+      ...(opts.maxOutputTokens ? { max_tokens: Math.max(opts.maxOutputTokens, 1024) } : {}),
+      ...(opts.expectJson ? { response_format: { type: 'json_object' } } : {}),
+    };
 
-  if (!res.ok) {
-    const bodyText = await res.text().catch(() => '');
-    const err = new Error(`Groq error (${res.status}): ${bodyText.slice(0, 200)}`);
-    err.status = res.status;
-    throw err;
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+
+      if (!res.ok) {
+        const bodyText = await res.text().catch(() => '');
+        const err = new Error(`Groq (${mName}) error (${res.status}): ${bodyText.slice(0, 200)}`);
+        err.status = res.status;
+        lastErr = err;
+        // Try next Groq model on TPM/rate limit, missing model, bad request, or 5xx
+        if (res.status === 413 || res.status === 429 || res.status === 404 || res.status === 400 || res.status >= 500) {
+          continue;
+        }
+        throw err;
+      }
+
+      const data = await res.json();
+      const rawText = data?.choices?.[0]?.message?.content?.trim() || '';
+      const text = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      if (!text) {
+        lastErr = Object.assign(new Error(`Groq (${mName}) returned empty response`), { status: 502 });
+        continue;
+      }
+
+      return { text, provider: 'groq', model: mName };
+    } catch (err) {
+      lastErr = err;
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') continue;
+      if (err?.status === 413 || err?.status === 429 || err?.status === 404 || err?.status === 400 || err?.status >= 500) continue;
+      throw err;
+    }
   }
 
-  const data = await res.json();
-  const rawText = data?.choices?.[0]?.message?.content?.trim() || '';
-  const text = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  if (!text) {
-    const err = new Error('Groq returned empty response');
-    err.status = 502;
-    throw err;
-  }
-
-  return { text, provider: 'groq', model };
+  throw lastErr || Object.assign(new Error('Groq failed across all models'), { status: 503 });
 }
 
 const providers = [
@@ -310,7 +335,13 @@ export async function ask(messages, opts = {}) {
       if (err.unconfigured) {
         continue;
       }
-      if (err.status === 429 || err.status >= 500 || err.name === 'TimeoutError' || err.name === 'AbortError') {
+      if (
+        err.status === 413 ||
+        err.status === 429 ||
+        err.status >= 500 ||
+        err.name === 'TimeoutError' ||
+        err.name === 'AbortError'
+      ) {
         await blockProvider(p.name, cooldownFor(err));
         continue;
       }

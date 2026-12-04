@@ -226,7 +226,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div>
             <h2 className="text-[13px] font-semibold text-slate-900">Study Offline</h2>
             <p className="text-xs text-slate-500">
-              Save Fey on your device (~900 MB once on Wi-Fi)
+              Save compact Fey on your device (~320 MB once on Wi-Fi)
             </p>
           </div>
 
@@ -290,7 +290,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 ? `Downloading ${offlineState.progress}%`
                 : offlinePref.wasCached
                 ? 'Load Offline Mode'
-                : 'Download (~900 MB)'}
+                : 'Download (~320 MB)'}
             </button>
           )}
 

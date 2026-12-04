@@ -37,10 +37,21 @@ function createEmptyDb() {
     sessions: [],
     usage: [],
     provider_state: [],
+    friendships: [],
+    global_messages: [],
+    circles: [],
+    circle_members: [],
+    circle_messages: [],
+    circle_battles: [],
+    battle_entries: [],
   };
 }
 
-function readLocalDb() {
+export function isSupabaseEnabled() {
+  return USE_SUPABASE;
+}
+
+export function readLocalDb() {
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -59,7 +70,7 @@ function readLocalDb() {
   }
 }
 
-function writeLocalDb(data) {
+export function writeLocalDb(data) {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
@@ -75,7 +86,7 @@ function writeLocalDb(data) {
 }
 
 // Lightweight Supabase REST helper (no extra SDK bloat)
-async function supabaseFetch(table, { method = 'GET', query = '', body, prefer } = {}) {
+export async function supabaseFetch(table, { method = 'GET', query = '', body, prefer } = {}) {
   const url = `${SUPABASE_URL}/rest/v1/${table}${query ? `?${query}` : ''}`;
   const headers = {
     apikey: SUPABASE_KEY,
@@ -141,20 +152,58 @@ export async function getUserByUsername(username) {
   return db.users.find((u) => (u.username || '').toLowerCase() === clean) || null;
 }
 
-export async function createAccount({ username, passwordHash, nickname }) {
+export async function createAccount({
+  username,
+  passwordHash,
+  nickname,
+  age = null,
+  educationLevel = '',
+  yearOrGrade = '',
+  course = '',
+  isTeacher = false,
+  institution = '',
+}) {
   const cleanUsername = String(username || '').trim().toLowerCase();
   const cleanName = String(nickname || cleanUsername || 'Student').trim().slice(0, 40) || 'Student';
+  const cleanAge = age && Number.isFinite(Number(age)) ? Number(age) : null;
+  const cleanEdu = String(educationLevel || '').trim().slice(0, 30);
+  const cleanYear = String(yearOrGrade || '').trim().slice(0, 40);
+  const cleanCourse = String(course || '').trim().slice(0, 80);
+  const cleanInst = String(institution || '').trim().slice(0, 120);
+
   if (USE_SUPABASE) {
-    const rows = await supabaseFetch('users', {
-      method: 'POST',
-      body: {
-        username: cleanUsername,
-        password_hash: passwordHash,
-        nickname: cleanName,
-      },
-      prefer: 'return=representation',
-    });
-    return rows[0];
+    try {
+      const rows = await supabaseFetch('users', {
+        method: 'POST',
+        body: {
+          username: cleanUsername,
+          password_hash: passwordHash,
+          nickname: cleanName,
+          age: cleanAge,
+          education_level: cleanEdu,
+          year_or_grade: cleanYear,
+          course: cleanCourse,
+          is_teacher: Boolean(isTeacher),
+          institution: cleanInst,
+        },
+        prefer: 'return=representation',
+      });
+      return rows[0];
+    } catch (err) {
+      if (/age|education_level|year_or_grade|course|is_teacher|institution|PGRST204/i.test(err.message || '')) {
+        const rows = await supabaseFetch('users', {
+          method: 'POST',
+          body: {
+            username: cleanUsername,
+            password_hash: passwordHash,
+            nickname: cleanName,
+          },
+          prefer: 'return=representation',
+        });
+        return rows[0];
+      }
+      throw err;
+    }
   }
   const db = readLocalDb();
   const user = {
@@ -163,6 +212,15 @@ export async function createAccount({ username, passwordHash, nickname }) {
     password_hash: passwordHash,
     nickname: cleanName,
     bio: '',
+    avatar_url: '',
+    age: cleanAge,
+    education_level: cleanEdu,
+    year_or_grade: cleanYear,
+    course: cleanCourse,
+    is_teacher: Boolean(isTeacher),
+    institution: cleanInst,
+    xp: 0,
+    battles_won: 0,
     created_at: new Date().toISOString(),
   };
   db.users.push(user);
@@ -199,6 +257,118 @@ export async function updateUserNickname(userId, nickname) {
   user.nickname = cleanName;
   writeLocalDb(db);
   return user;
+}
+
+export async function updateUserAvatar(userId, avatarUrl) {
+  const cleanUrl = String(avatarUrl || '').trim();
+  if (USE_SUPABASE) {
+    const rows = await supabaseFetch('users', {
+      method: 'PATCH',
+      query: `id=eq.${encodeURIComponent(userId)}`,
+      body: { avatar_url: cleanUrl },
+      prefer: 'return=representation',
+    });
+    return rows?.[0] || null;
+  }
+  const db = readLocalDb();
+  const user = db.users.find((u) => u.id === userId);
+  if (!user) return null;
+  user.avatar_url = cleanUrl;
+  writeLocalDb(db);
+  return user;
+}
+
+export async function updateUserProfile(userId, { nickname, username }) {
+  const updates = {};
+  if (nickname !== undefined) {
+    updates.nickname = String(nickname || 'Student').trim().slice(0, 40) || 'Student';
+  }
+  if (username !== undefined) {
+    updates.username = String(username || '').trim().toLowerCase();
+  }
+  if (USE_SUPABASE) {
+    const rows = await supabaseFetch('users', {
+      method: 'PATCH',
+      query: `id=eq.${encodeURIComponent(userId)}`,
+      body: updates,
+      prefer: 'return=representation',
+    });
+    return rows?.[0] || null;
+  }
+  const db = readLocalDb();
+  const user = db.users.find((u) => u.id === userId);
+  if (!user) return null;
+  Object.assign(user, updates);
+  writeLocalDb(db);
+  return user;
+}
+
+export async function updateUserPassword(userId, passwordHash) {
+  if (USE_SUPABASE) {
+    const rows = await supabaseFetch('users', {
+      method: 'PATCH',
+      query: `id=eq.${encodeURIComponent(userId)}`,
+      body: { password_hash: passwordHash },
+      prefer: 'return=representation',
+    });
+    return rows?.[0] || null;
+  }
+  const db = readLocalDb();
+  const user = db.users.find((u) => u.id === userId);
+  if (!user) return null;
+  user.password_hash = passwordHash;
+  writeLocalDb(db);
+  return user;
+}
+
+export async function updateUserRole(userId, role) {
+  const allowed = ['user', 'vip', 'mod', 'verified', 'dev'];
+  const cleanRole = allowed.includes(String(role || '').toLowerCase())
+    ? String(role).toLowerCase()
+    : 'user';
+  if (USE_SUPABASE) {
+    const rows = await supabaseFetch('users', {
+      method: 'PATCH',
+      query: `id=eq.${encodeURIComponent(userId)}`,
+      body: { role: cleanRole },
+      prefer: 'return=representation',
+    });
+    return rows?.[0] || null;
+  }
+  const db = readLocalDb();
+  const user = db.users.find((u) => u.id === userId);
+  if (!user) return null;
+  user.role = cleanRole;
+  writeLocalDb(db);
+  return user;
+}
+
+export async function deleteUserAccount(userId) {
+  if (USE_SUPABASE) {
+    await supabaseFetch('users', {
+      method: 'DELETE',
+      query: `id=eq.${encodeURIComponent(userId)}`,
+    });
+    return true;
+  }
+  const db = readLocalDb();
+  const exists = db.users.some((u) => u.id === userId);
+  if (!exists) return false;
+  const userMatIds = new Set(db.materials.filter((m) => m.user_id === userId).map((m) => m.id));
+  db.users = db.users.filter((u) => u.id !== userId);
+  db.materials = db.materials.filter((m) => m.user_id !== userId);
+  db.topics = db.topics.filter((t) => !userMatIds.has(t.material_id));
+  db.sessions = db.sessions.filter((s) => s.user_id !== userId);
+  db.friendships = (db.friendships || []).filter((f) => f.requester_id !== userId && f.addressee_id !== userId);
+  db.global_messages = (db.global_messages || []).filter((m) => m.user_id !== userId);
+  db.circle_members = (db.circle_members || []).filter((m) => m.user_id !== userId);
+  db.circle_messages = (db.circle_messages || []).filter((m) => m.user_id !== userId);
+  db.social_posts = (db.social_posts || []).filter((p) => p.user_id !== userId);
+  db.post_likes = (db.post_likes || []).filter((l) => l.user_id !== userId);
+  db.post_comments = (db.post_comments || []).filter((c) => c.user_id !== userId);
+  db.user_stories = (db.user_stories || []).filter((s) => s.user_id !== userId);
+  writeLocalDb(db);
+  return true;
 }
 
 // ---------- MATERIALS & TOPICS ----------
@@ -319,6 +489,39 @@ export async function deleteMaterial(materialId, userId) {
   const topicIds = new Set(db.topics.filter((t) => t.material_id === materialId).map((t) => t.id));
   db.materials = db.materials.filter((m) => m.id !== materialId);
   db.topics = db.topics.filter((t) => t.material_id !== materialId);
+  db.sessions = db.sessions.filter((s) => !topicIds.has(s.topic_id));
+  writeLocalDb(db);
+  return true;
+}
+
+export async function deleteTopic(topicId) {
+  if (USE_SUPABASE) {
+    await supabaseFetch('topics', {
+      method: 'DELETE',
+      query: `id=eq.${encodeURIComponent(topicId)}`,
+    });
+    return true;
+  }
+  const db = readLocalDb();
+  db.topics = db.topics.filter((t) => t.id !== topicId);
+  db.sessions = db.sessions.filter((s) => s.topic_id !== topicId);
+  writeLocalDb(db);
+  return true;
+}
+
+export async function deleteAllUserMaterials(userId) {
+  if (USE_SUPABASE) {
+    await supabaseFetch('materials', {
+      method: 'DELETE',
+      query: `user_id=eq.${encodeURIComponent(userId)}`,
+    });
+    return true;
+  }
+  const db = readLocalDb();
+  const matIds = new Set(db.materials.filter((m) => m.user_id === userId).map((m) => m.id));
+  const topicIds = new Set(db.topics.filter((t) => matIds.has(t.material_id)).map((t) => t.id));
+  db.materials = db.materials.filter((m) => m.user_id !== userId);
+  db.topics = db.topics.filter((t) => !matIds.has(t.material_id));
   db.sessions = db.sessions.filter((s) => !topicIds.has(s.topic_id));
   writeLocalDb(db);
   return true;

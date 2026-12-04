@@ -93,8 +93,18 @@ export function extractBearerToken(req) {
   return header.slice(7).trim() || null;
 }
 
+const DEV_USERNAMES = new Set(['kaixeralvar']);
+
+export function resolveUserRole(user) {
+  if (!user) return 'user';
+  if (user.role === 'dev' || DEV_USERNAMES.has(String(user.username || '').toLowerCase())) {
+    return 'dev';
+  }
+  return 'user';
+}
+
 export function sanitizeUser(user) {
   if (!user) return null;
   const { password_hash: _hidden, ...safe } = user;
-  return safe;
+  return { ...safe, role: resolveUserRole(user) };
 }

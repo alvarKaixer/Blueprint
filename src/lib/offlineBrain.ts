@@ -1,15 +1,15 @@
 /**
  * In-Browser Offline AI Brain powered by @mlc-ai/web-llm (WebGPU)
  *
- * - Runs Qwen2.5-1.5B-Instruct-q4f16_1-MLC directly inside Chrome on the user's
- *   phone or laptop (~900 MB one-time download cached in Chrome's CacheStorage).
+ * - Runs Qwen2.5-0.5B-Instruct-q4f16_1-MLC directly inside Chrome on the user's
+ *   phone or laptop (~320 MB compact one-time download cached in Chrome's CacheStorage).
  * - Zero PC needed, zero API keys, works 100% offline in airplane mode!
  * - Dynamically imported so the initial PWA load stays ultra-lightweight.
  */
 
 import type { GapReport, QuizData, Topic, TranscriptMessage } from '../types';
 
-export const OFFLINE_MODEL_ID = 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC';
+export const OFFLINE_MODEL_ID = 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC';
 
 const PREFER_OFFLINE_KEY = 'blueprint_prefer_offline_v1';
 const CACHED_MODEL_KEY = 'blueprint_offline_cached_v1';

@@ -22,19 +22,39 @@ import {
   Layers,
   ShieldAlert,
   Zap,
+  UserCircle2,
+  LogOut,
+  AtSign,
+  Check,
+  Users,
+  Trophy,
+  Sparkles,
+  FileText,
+  Presentation,
+  Lock,
+  Flame,
+  Timer,
+  UserPlus,
+  AlertTriangle,
 } from 'lucide-react';
 import type {
   BlueprintGameDeck,
+  CircleBattleView,
   FolderColor,
   FolderState,
   GapReport,
   Material,
+  PublicProfile,
   QuizData,
   Session,
+  SignupOnboardingData,
+  StudyToolOutput,
+  StudyToolSource,
   SubjectFolder,
   Topic,
   UsageInfo,
   User,
+  UserStory,
   VoiceSettings,
 } from './types';
 import { api, ApiError, getAuthToken, setAuthToken } from './lib/api';
@@ -58,8 +78,18 @@ import {
   isOfflineBrainReady,
 } from './lib/offlineBrain';
 import { Reveal, ScrollRail, TiltCard } from './lib/motion';
+import { getLevelProgress } from './lib/levels';
 import { BlueprintWorld3D } from './components/BlueprintWorld3D';
 import { BlueprintGame } from './components/BlueprintGame';
+import { DirectMessageModal } from './components/DirectMessageModal';
+import { DoomscrollFeed } from './components/DoomscrollFeed';
+import { FlipPomodoro } from './components/FlipPomodoro';
+import { GlobalUserSearchModal } from './components/GlobalUserSearchModal';
+import { SocialHub } from './components/SocialHub';
+import { StoriesStrip, StudyFeed } from './components/StudyFeed';
+import { StudyToolsStudio } from './components/StudyToolsStudio';
+import { AvatarPickerSection, DevBadge, UserAvatar } from './components/UserAvatar';
+import { UserProfileModal } from './components/UserProfileModal';
 import { MascotCompanion } from './components/MascotCompanion';
 import { WelcomeModal } from './components/WelcomeModal';
 import { TopicCard } from './components/TopicCard';
@@ -72,7 +102,7 @@ import { SettingsView } from './components/SettingsView';
 const USER_STORAGE_KEY = 'blueprint_user_id_v1';
 const OFFLINE_CACHE_KEY = 'blueprint_offline_cache_v1';
 
-type MainTab = 'home' | 'play' | 'subjects' | 'history' | 'settings';
+type MainTab = 'home' | 'play' | 'social' | 'subjects' | 'history' | 'profile' | 'settings';
 type ActiveScreen =
   | { kind: 'tabs' }
   | {
@@ -84,7 +114,15 @@ type ActiveScreen =
     }
   | { kind: 'report'; topic: Topic; session: Session; report: GapReport; quiz: QuizData | null }
   | { kind: 'quiz'; topic: Topic; session: Session; quiz: QuizData }
-  | { kind: 'game'; deck: BlueprintGameDeck; sourceTopics: Topic[]; title: string };
+  | {
+      kind: 'game';
+      deck: BlueprintGameDeck;
+      sourceTopics: Topic[];
+      title: string;
+      battle?: CircleBattleView;
+    }
+  | { kind: 'doomscroll'; topics: Topic[] }
+  | { kind: 'pomodoro' };
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -117,6 +155,39 @@ export default function App() {
   const [screen, setScreen] = useState<ActiveScreen>({ kind: 'tabs' });
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => loadVoiceSettings());
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [profileNameInput, setProfileNameInput] = useState('');
+  const [profileUsernameInput, setProfileUsernameInput] = useState('');
+  const [savingProfileName, setSavingProfileName] = useState(false);
+  const [profileSavedToast, setProfileSavedToast] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileSubTab, setProfileSubTab] = useState<'avatar' | 'account' | 'password'>('avatar');
+  const [currentPwdInput, setCurrentPwdInput] = useState('');
+  const [newPwdInput, setNewPwdInput] = useState('');
+  const [confirmPwdInput, setConfirmPwdInput] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordMsg, setPasswordMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [savingAvatar, setSavingAvatar] = useState(false);
+  const [studyToolsModal, setStudyToolsModal] = useState<{
+    open: boolean;
+    source: StudyToolSource;
+    output: StudyToolOutput;
+    initialFile?: File | null;
+  }>({ open: false, source: 'pdf', output: 'flashcards', initialFile: null });
+  const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
+  const [stories, setStories] = useState<UserStory[]>([]);
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
+  const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
+  const [profileModalUserId, setProfileModalUserId] = useState<string | null>(null);
+  const [dmPartnerId, setDmPartnerId] = useState<string | null>(null);
+  const [showGlobalUserSearch, setShowGlobalUserSearch] = useState(false);
+  const [postSignupSchool, setPostSignupSchool] = useState<{
+    institution: string;
+    members: PublicProfile[];
+    addedIds: Record<string, boolean>;
+  } | null>(null);
 
   // Subject folders state (persisted locally on-device)
   const [folderState, setFolderState] = useState<FolderState>({
@@ -142,12 +213,56 @@ export default function App() {
     };
     window.addEventListener('beforeinstallprompt', onInstallPrompt);
 
+    // Prevent browser from opening dropped PDFs/PPTXs in a new tab anywhere in the app
+    const onGlobalDragOver = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes('Files')) {
+        e.preventDefault();
+      }
+    };
+    const onGlobalDrop = (e: DragEvent) => {
+      if (!e.dataTransfer?.files?.length) return;
+      e.preventDefault();
+      const dropped = e.dataTransfer.files[0];
+      if (!dropped) return;
+      const lower = dropped.name.toLowerCase();
+      if (lower.endsWith('.pdf') || dropped.type === 'application/pdf') {
+        setStudyToolsModal((prev) =>
+          prev.open ? prev : { open: true, source: 'pdf', output: 'flashcards', initialFile: dropped }
+        );
+      } else if (lower.endsWith('.pptx') || dropped.type.includes('presentation')) {
+        setStudyToolsModal((prev) =>
+          prev.open ? prev : { open: true, source: 'pptx', output: 'flashcards', initialFile: dropped }
+        );
+      }
+    };
+    window.addEventListener('dragover', onGlobalDragOver);
+    window.addEventListener('drop', onGlobalDrop);
+
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('beforeinstallprompt', onInstallPrompt);
+      window.removeEventListener('dragover', onGlobalDragOver);
+      window.removeEventListener('drop', onGlobalDrop);
     };
   }, []);
+
+  // Presence heartbeat: keep online status live while the user has The Blueprint open
+  useEffect(() => {
+    if (!user?.id) return;
+    const ping = () => {
+      if (document.visibilityState === 'visible') {
+        void api.pingPresence().catch(() => {});
+      }
+    };
+    ping();
+    const interval = window.setInterval(ping, 35000);
+    document.addEventListener('visibilitychange', ping);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', ping);
+    };
+  }, [user?.id]);
 
   const loadWorkspace = useCallback(async (userId: string) => {
     const data = await api.bootstrap(userId);
@@ -156,6 +271,10 @@ export default function App() {
     setTopics(data.topics);
     setSessions(data.sessions);
     setUsage(data.usage);
+    api
+      .getStories()
+      .then((res) => setStories(res.stories || []))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -300,46 +419,39 @@ export default function App() {
     const init = async () => {
       try {
         const token = getAuthToken();
-        if (token) {
-          try {
-            const { user: verified } = await api.me();
-            localStorage.setItem(USER_STORAGE_KEY, verified.id);
-            await loadWorkspace(verified.id);
-            if (active) setBootLoading(false);
-            return;
-          } catch (err) {
-            if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
-              setAuthToken(null);
-              localStorage.removeItem(USER_STORAGE_KEY);
-            }
-          }
+        if (!token) {
+          // Clear legacy pre-account local ID so users land on Create Account / Log In
+          localStorage.removeItem(USER_STORAGE_KEY);
+          if (active) setBootLoading(false);
+          return;
         }
 
-        const storedId = localStorage.getItem(USER_STORAGE_KEY);
-        if (storedId) {
-          try {
-            await loadWorkspace(storedId);
-            if (active) setBootLoading(false);
-            return;
-          } catch (err) {
-            if (err instanceof ApiError && err.status === 404) {
-              localStorage.removeItem(USER_STORAGE_KEY);
-            } else {
-              try {
-                const rawCache = localStorage.getItem(OFFLINE_CACHE_KEY);
-                if (rawCache && active) {
-                  const cached = JSON.parse(rawCache);
-                  if (cached?.user) {
-                    setUser(cached.user);
-                    setMaterials(cached.materials || []);
-                    setTopics(cached.topics || []);
-                    setSessions(cached.sessions || []);
-                    if (cached.usage) setUsage(cached.usage);
-                  }
+        try {
+          const { user: verified } = await api.me();
+          localStorage.setItem(USER_STORAGE_KEY, verified.id);
+          await loadWorkspace(verified.id);
+          if (active) setBootLoading(false);
+          return;
+        } catch (err) {
+          if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+            setAuthToken(null);
+            localStorage.removeItem(USER_STORAGE_KEY);
+          } else {
+            // Offline fallback when a valid token exists on device
+            try {
+              const rawCache = localStorage.getItem(OFFLINE_CACHE_KEY);
+              if (rawCache && active) {
+                const cached = JSON.parse(rawCache);
+                if (cached?.user) {
+                  setUser(cached.user);
+                  setMaterials(cached.materials || []);
+                  setTopics(cached.topics || []);
+                  setSessions(cached.sessions || []);
+                  if (cached.usage) setUsage(cached.usage);
                 }
-              } catch {
-                // ignore corrupt cache
               }
+            } catch {
+              // ignore corrupt cache
             }
           }
         }
@@ -354,14 +466,35 @@ export default function App() {
     };
   }, [loadWorkspace]);
 
-  const handleSignup = async (username: string, password: string, nickname: string) => {
+  const handleSignup = async (
+    username: string,
+    password: string,
+    nickname: string,
+    onboarding: SignupOnboardingData
+  ) => {
     setAuthError(null);
     setJoinLoading(true);
     try {
-      const { user: created, token } = await api.signup(username, password, nickname);
+      const { user: created, token } = await api.signup(username, password, nickname, onboarding);
       setAuthToken(token);
       localStorage.setItem(USER_STORAGE_KEY, created.id);
       await loadWorkspace(created.id);
+      if (onboarding.institution) {
+        try {
+          const res = await api.getSchoolMembers(onboarding.institution);
+          setPostSignupSchool({
+            institution: onboarding.institution,
+            members: res.members || [],
+            addedIds: {},
+          });
+        } catch {
+          setPostSignupSchool({
+            institution: onboarding.institution,
+            members: [],
+            addedIds: {},
+          });
+        }
+      }
     } catch (err) {
       setAuthError(err instanceof ApiError ? err.message : 'Could not create your account right now.');
     } finally {
@@ -487,7 +620,7 @@ export default function App() {
 
   const handleDeleteMaterial = async (material: Material) => {
     if (!user) return;
-    const confirmed = window.confirm(`Delete "${material.title}" and all its topics?`);
+    const confirmed = window.confirm(`Are you sure you want to delete "${material.title}" and all its topics? This cannot be undone.`);
     if (!confirmed) return;
     try {
       if (!material.id.startsWith('offline-')) {
@@ -501,6 +634,77 @@ export default function App() {
       if (selectedMaterialId === material.id) setSelectedMaterialId('all');
     } catch (err) {
       setBannerError(err instanceof ApiError ? err.message : 'Could not delete deck.');
+    }
+  };
+
+  const handleDeleteTopic = async (topic: Topic) => {
+    const confirmed = window.confirm(
+      `Are you sure you want to delete "${topic.title}"? This cannot be undone.`
+    );
+    if (!confirmed) return;
+    try {
+      if (!topic.id.startsWith('offline-')) {
+        await api.deleteTopic(topic.id);
+      }
+      setTopics((prev) => prev.filter((t) => t.id !== topic.id));
+      setSessions((prev) => prev.filter((s) => s.topic_id !== topic.id));
+      updateFolderState((prev) => pruneDeletedTopics(prev, new Set([topic.id])));
+    } catch (err) {
+      setBannerError(err instanceof ApiError ? err.message : 'Could not delete topic.');
+    }
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (!user || deletingAccount) return;
+    if (deleteAccountConfirmText.trim().toUpperCase() !== 'DELETE') {
+      setDeleteAccountError('Please type DELETE to confirm.');
+      return;
+    }
+    setDeletingAccount(true);
+    setDeleteAccountError(null);
+    try {
+      await api.deleteAccount();
+      setAuthToken(null);
+      try {
+        localStorage.removeItem(USER_STORAGE_KEY);
+        localStorage.removeItem(OFFLINE_CACHE_KEY);
+      } catch {
+        // ignore storage errors
+      }
+      setShowDeleteAccountModal(false);
+      setDeleteAccountConfirmText('');
+      setUser(null);
+      setMaterials([]);
+      setTopics([]);
+      setSessions([]);
+      setStories([]);
+      setScreen({ kind: 'tabs' });
+      setActiveTab('home');
+    } catch (err) {
+      setDeleteAccountError(
+        err instanceof ApiError ? err.message : 'Could not delete your account right now.'
+      );
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
+  const handleConfirmDeleteAll = async () => {
+    if (!user || deletingAll) return;
+    setDeletingAll(true);
+    try {
+      await api.deleteAllMaterials(user.id);
+      setMaterials([]);
+      setTopics([]);
+      setSessions([]);
+      setSelectedMaterialId('all');
+      setActiveFolderId(null);
+      updateFolderState(() => ({ folders: [], topicFolders: {}, seeded: true }));
+      setShowDeleteAllModal(false);
+    } catch (err) {
+      setBannerError(err instanceof ApiError ? err.message : 'Could not delete all decks right now.');
+    } finally {
+      setDeletingAll(false);
     }
   };
 
@@ -653,6 +857,113 @@ export default function App() {
     );
   }
 
+  // Post-Signup "Find Your Friends" screen showing classmates from their university/high school
+  if (postSignupSchool) {
+    return (
+      <div className="min-h-screen bg-blueprint-dark flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
+        <BlueprintWorld3D />
+        <div className="w-full max-w-lg bg-white text-slate-900 rounded-[32px] p-6 sm:p-8 shadow-2xl relative z-10 space-y-5 animate-screen-blur">
+          <div className="flex items-center gap-3">
+            <MascotCompanion mood="celebrating" size="sm" showHalo={false} />
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-widest text-sky-700">
+                Welcome to The Blueprint!
+              </p>
+              <h2 className="text-xl font-bold text-[#091A3E]">Find Your Friends</h2>
+              <p className="text-xs text-slate-600 mt-0.5">{postSignupSchool.institution}</p>
+            </div>
+          </div>
+
+          {postSignupSchool.members.length === 0 ? (
+            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-6 text-center space-y-2">
+              <Users className="w-8 h-8 text-[#0D2558] mx-auto" />
+              <p className="text-sm font-bold text-[#091A3E]">
+                You&apos;re the first pioneer from {postSignupSchool.institution}!
+              </p>
+              <p className="text-xs text-slate-600">
+                Invite your classmates to join Blueprint and put your school at #1 on the Campus Leaderboard!
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              <p className="text-xs font-bold text-slate-600 px-1">
+                {postSignupSchool.members.length}{' '}
+                {postSignupSchool.members.length === 1 ? 'classmate' : 'classmates'} already studying here:
+              </p>
+              {postSignupSchool.members.map((m) => {
+                const added = Boolean(postSignupSchool.addedIds[m.id]);
+                return (
+                  <div
+                    key={m.id}
+                    className="rounded-2xl bg-slate-50 border border-slate-200 p-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <UserAvatar avatarUrl={m.avatar_url} name={m.nickname} size="md" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-bold text-[#091A3E] truncate">{m.nickname}</span>
+                          <DevBadge role={m.role} />
+                        </div>
+                        <p className="text-xs text-slate-600 truncate">
+                          {m.username ? `@${m.username}` : ''}
+                          {m.course ? ` · ${m.course}` : ''}
+                          {m.year_or_grade ? ` · ${m.year_or_grade}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={added}
+                      onClick={async () => {
+                        try {
+                          await api.sendFriendRequest(m.id);
+                          setPostSignupSchool((prev) =>
+                            prev ? { ...prev, addedIds: { ...prev.addedIds, [m.id]: true } } : prev
+                          );
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className={`btn-bouncy rounded-full px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0 ${
+                        added
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-[#0D2558] text-white'
+                      }`}
+                    >
+                      {added ? <Check className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
+                      {added ? 'Added' : 'Add'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setPostSignupSchool(null)}
+            className="btn-pill-ink w-full rounded-full py-3.5 px-6 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+          >
+            Next →
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (screen.kind === 'doomscroll') {
+    return (
+      <DoomscrollFeed
+        topics={screen.topics}
+        onExit={() => setScreen({ kind: 'tabs' })}
+        onPracticeTopic={(t) => {
+          setScreen({ kind: 'tabs' });
+          void handleStartPractice(t);
+        }}
+      />
+    );
+  }
+
   if (screen.kind === 'feynman') {
     return (
       <FeynmanStage
@@ -733,15 +1044,52 @@ export default function App() {
     );
   }
 
+  if (screen.kind === 'pomodoro') {
+    return (
+      <FlipPomodoro
+        onBack={() => setScreen({ kind: 'tabs' })}
+        onXpEarned={(amount) => {
+          setUser((prev) => (prev ? { ...prev, xp: (prev.xp || 0) + amount } : prev));
+        }}
+      />
+    );
+  }
+
   if (screen.kind === 'game') {
+    const activeBattle = screen.battle;
     return (
       <div className="min-h-screen bg-blueprint-dark relative overflow-x-hidden">
         <BlueprintWorld3D />
         <BlueprintGame
           deck={screen.deck}
+          battleLabel={
+            activeBattle
+              ? activeBattle.mode === '1v1'
+                ? '1v1 Duel'
+                : 'Group Battle'
+              : undefined
+          }
+          onFinish={(gameStats) => {
+            if (activeBattle) {
+              void api
+                .submitBattleScore(activeBattle.id, gameStats)
+                .then((res) => {
+                  if (res.user) setUser(res.user);
+                })
+                .catch(() => {});
+            } else {
+              const xpGain = Math.max(30, Math.round(gameStats.score / 15));
+              void api
+                .awardXp(xpGain)
+                .then((res) => {
+                  if (res.user) setUser(res.user);
+                })
+                .catch(() => {});
+            }
+          }}
           onExit={() => {
             setScreen({ kind: 'tabs' });
-            setActiveTab('play');
+            setActiveTab(activeBattle ? 'social' : 'play');
           }}
           onImportNew={() => {
             setScreen({ kind: 'tabs' });
@@ -749,12 +1097,24 @@ export default function App() {
             openAddNotes(null, true);
           }}
           onReplay={() => {
-            void handleStartGame(screen.sourceTopics, screen.title);
+            if (activeBattle) {
+              setScreen({
+                kind: 'game',
+                deck: activeBattle.deck,
+                sourceTopics: [],
+                title: activeBattle.title,
+                battle: activeBattle,
+              });
+            } else {
+              void handleStartGame(screen.sourceTopics, screen.title);
+            }
           }}
         />
       </div>
     );
   }
+
+  const levelInfo = getLevelProgress(user.xp || 0);
 
   const NavPillDock = ({ className = '' }: { className?: string }) => (
     <nav
@@ -779,7 +1139,7 @@ export default function App() {
         type="button"
         onClick={() => setActiveTab('play')}
         aria-label="Play"
-        className={`btn-bouncy rounded-full px-3.5 lg:px-4 py-2 flex items-center gap-2 text-xs font-semibold cursor-pointer ${
+        className={`btn-bouncy rounded-full px-3 lg:px-4 py-2 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
           activeTab === 'play'
             ? 'bg-white text-[#0B1C40] shadow-sm'
             : 'text-blue-200/75 hover:text-white'
@@ -787,6 +1147,20 @@ export default function App() {
       >
         <Gamepad2 className="w-4 h-4" />
         <span className="hidden lg:inline">Play</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setActiveTab('social')}
+        aria-label="Social"
+        className={`btn-bouncy rounded-full px-3 lg:px-4 py-2 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
+          activeTab === 'social'
+            ? 'bg-white text-[#0B1C40] shadow-sm'
+            : 'text-blue-200/75 hover:text-white'
+        }`}
+      >
+        <Users className="w-4 h-4" />
+        <span className="hidden lg:inline">Social</span>
       </button>
 
       <button
@@ -813,7 +1187,7 @@ export default function App() {
         type="button"
         onClick={() => setActiveTab('history')}
         aria-label="History"
-        className={`btn-bouncy rounded-full px-3.5 lg:px-4 py-2 flex items-center gap-2 text-xs font-semibold cursor-pointer ${
+        className={`btn-bouncy rounded-full px-3 lg:px-4 py-2 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
           activeTab === 'history'
             ? 'bg-white text-[#0B1C40] shadow-sm'
             : 'text-blue-200/75 hover:text-white'
@@ -825,9 +1199,29 @@ export default function App() {
 
       <button
         type="button"
+        onClick={() => {
+          setProfileNameInput(user.nickname);
+          setProfileUsernameInput(user.username || '');
+          setProfileError(null);
+          setPasswordMsg(null);
+          setActiveTab('profile');
+        }}
+        aria-label="Profile"
+        className={`btn-bouncy rounded-full px-3 lg:px-4 py-2 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
+          activeTab === 'profile'
+            ? 'bg-white text-[#0B1C40] shadow-sm'
+            : 'text-blue-200/75 hover:text-white'
+        }`}
+      >
+        <UserCircle2 className="w-4 h-4" />
+        <span className="hidden lg:inline">Profile</span>
+      </button>
+
+      <button
+        type="button"
         onClick={() => setActiveTab('settings')}
         aria-label="Settings"
-        className={`btn-bouncy rounded-full px-3.5 lg:px-4 py-2 flex items-center gap-2 text-xs font-semibold cursor-pointer ${
+        className={`btn-bouncy rounded-full px-3 lg:px-4 py-2 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
           activeTab === 'settings'
             ? 'bg-white text-[#0B1C40] shadow-sm'
             : 'text-blue-200/75 hover:text-white'
@@ -865,13 +1259,15 @@ export default function App() {
         </div>
       )}
 
-      {/* Responsive Top Bar */}
-      <header className="max-w-6xl w-full mx-auto px-5 sm:px-6 lg:px-8 pt-5 pb-4 flex items-center justify-between gap-4 relative z-20">
+      {/* Responsive Top Bar — full-width across all pages */}
+      <header className="w-full max-w-none mx-auto px-5 sm:px-6 lg:px-8 pt-5 pb-4 flex items-center justify-between gap-4 relative z-20">
         <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-full bg-white/12 flex items-center justify-center overflow-visible">
-            <MascotCompanion mood="idle" size="xs" showHalo={false} interactive={true} />
-          </div>
-          <span className="text-[16px] font-semibold tracking-tight text-white">Blueprint</span>
+          <img
+            src="/avatars/fey-blue-smile.png"
+            alt="The Blueprint"
+            className="w-9 h-9 rounded-full object-cover border border-white/25 shadow-sm"
+          />
+          <span className="text-[16px] font-semibold tracking-tight text-white">The Blueprint</span>
         </div>
 
         {/* Desktop Centered Pill Nav */}
@@ -880,6 +1276,25 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowGlobalUserSearch(true)}
+            title="Search users globally"
+            aria-label="Search users"
+            className="btn-pill-glass rounded-full px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer text-blue-100 hover:text-white"
+          >
+            <Search className="w-3.5 h-3.5 text-sky-300" />
+            <span className="hidden md:inline">Find Users</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setScreen({ kind: 'pomodoro' })}
+            title="Flip-Clock Pomodoro Timer"
+            className="btn-pill-glass rounded-full px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer text-blue-100 hover:text-white"
+          >
+            <Timer className="w-3.5 h-3.5 text-sky-300" />
+            <span className="hidden sm:inline">Focus Clock</span>
+          </button>
           {installPrompt && (
             <button
               type="button"
@@ -904,7 +1319,7 @@ export default function App() {
 
       {/* Friendly Notice Banner */}
       {bannerError && (
-        <div className="max-w-6xl w-full mx-auto px-5 sm:px-6 lg:px-8 pb-4">
+        <div className="w-full max-w-none mx-auto px-5 sm:px-6 lg:px-8 pb-4">
           <div className="rounded-2xl bg-white text-slate-900 p-3.5 flex items-center gap-3 shadow-lg">
             <MascotCompanion mood="sleepy" size="xs" showHalo={false} />
             <p className="flex-1 text-xs font-medium text-slate-700">{bannerError}</p>
@@ -919,34 +1334,39 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Content: Single-Column Split on Mobile, Two-Column Editorial Split on Desktop */}
-      <div className="max-w-6xl w-full mx-auto flex-1 flex flex-col lg:grid lg:grid-cols-12 lg:gap-8 lg:px-8 lg:pt-3 lg:pb-12 lg:items-start relative z-10">
+      {/* Main Content: Full-Page Edge-to-Edge across all pages */}
+      <div className="w-full max-w-none mx-auto flex-1 flex flex-col lg:grid lg:grid-cols-12 lg:gap-6 lg:px-6 xl:px-8 lg:pt-3 lg:pb-12 lg:items-start relative z-10">
         {/* LEFT COLUMN (Top Hero on Mobile, Sticky Blueprint Column on Desktop) */}
-        <section className="lg:col-span-5 lg:sticky lg:top-8 px-6 lg:px-0 pb-6 lg:pb-0">
+        <section className="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-6 px-6 lg:px-0 pb-6 lg:pb-0">
           {activeTab === 'home' && (
             <TiltCard maxTilt={5} className="relative overflow-hidden lg:glass-strip lg:rounded-[30px] lg:p-7 animate-screen-blur">
-              {/* Layered peeking study card edges on right */}
-              <div className="absolute right-0 top-2 lg:top-6 flex items-center pointer-events-none select-none">
-                <div className="w-4 h-36 rounded-l-2xl bg-[#FDE047] translate-x-1 shadow-lg" />
-                <div className="w-4 h-36 rounded-l-2xl bg-[#38BDF8] -ml-1.5 shadow-lg" />
-                <div className="w-5 h-36 rounded-l-2xl bg-[#2563EB] -ml-1.5 shadow-lg" />
-              </div>
+              {/* Hero Greeting & Mastery Metric with BIG Fey beside the text */}
+              <div className="relative z-10">
+                <div className="flex items-center justify-between gap-3 sm:gap-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <p className="text-[15px] sm:text-[16px] font-semibold text-blue-100/95 leading-snug">
+                        Hey, {user.nickname}! I&apos;m Fey
+                      </p>
+                      <DevBadge role={user.role} darkSurface />
+                    </div>
 
-              {/* Hero Greeting & Mastery Metric */}
-              <div className="relative z-10 pr-12">
-                <p className="text-[14px] font-medium text-blue-100/80">
-                  Hey, {user.nickname}! I&apos;m Fey
-                </p>
+                    <div className="mt-2 flex items-baseline gap-2">
+                      <span className="text-[44px] sm:text-[52px] font-semibold tracking-[-0.035em] text-white tabular-nums leading-none">
+                        {stats.masteryPct}%
+                      </span>
+                      <span className="text-base sm:text-lg font-medium text-blue-200/65">mastered</span>
+                    </div>
+                  </div>
 
-                <div className="mt-1.5 flex items-baseline gap-2.5">
-                  <span className="text-[44px] sm:text-[50px] font-semibold tracking-[-0.035em] text-white tabular-nums leading-none">
-                    {stats.masteryPct}%
-                  </span>
-                  <span className="text-lg font-medium text-blue-200/60">mastered</span>
+                  {/* Big Animated Original Fey right beside the greeting */}
+                  <div className="shrink-0 -mr-1">
+                    <MascotCompanion mood="idle" size="xl" showHalo={true} />
+                  </div>
                 </div>
 
                 {/* Sleek Side-by-Side Bouncy Pill Buttons */}
-                <div className="mt-5 flex flex-wrap items-center gap-2.5">
+                <div className="mt-4 flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => openAddNotes(null)}
@@ -972,6 +1392,34 @@ export default function App() {
                     <Gamepad2 className="w-4 h-4" />
                     Play
                   </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStudyToolsModal({ open: true, source: 'pdf', output: 'flashcards' })
+                    }
+                    className="btn-pill-glass rounded-full px-4 py-2.5 text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer text-amber-200 border-amber-300/30"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    Study Tools
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScreen({ kind: 'pomodoro' })}
+                    className="btn-pill-glass rounded-full px-4 py-2.5 text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer text-emerald-200 border-emerald-300/30"
+                  >
+                    <Timer className="w-4 h-4" />
+                    Focus Clock
+                  </button>
+                  {topics.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setScreen({ kind: 'doomscroll', topics })}
+                      className="btn-pill-glass rounded-full px-4 py-2.5 text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer text-rose-200 border-rose-300/30"
+                    >
+                      <Flame className="w-4 h-4" />
+                      Study Reels
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -988,8 +1436,11 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center -space-x-2 shrink-0">
-                  <div className="w-12 h-12 rounded-full bg-white/15 border border-white/25 flex items-center justify-center relative z-20 overflow-visible">
-                    <MascotCompanion mood="idle" size="xs" showHalo={false} />
+                  <div
+                    title={`Level ${levelInfo.level}`}
+                    className="h-9 px-3 rounded-full bg-sky-300/20 border border-sky-200/40 text-sky-100 text-xs font-bold flex items-center justify-center relative z-20"
+                  >
+                    Lv.{levelInfo.level}
                   </div>
                   <div
                     title="Subjects"
@@ -1011,7 +1462,7 @@ export default function App() {
           {activeTab === 'play' && (
             <TiltCard maxTilt={5} className="lg:glass-strip lg:rounded-[30px] lg:p-7 animate-screen-blur">
               <div className="flex items-center gap-4 mb-4">
-                <MascotCompanion mood="celebrating" size="md" showHalo={true} />
+                <MascotCompanion mood="dancing" size="lg" showHalo={true} />
                 <div>
                   <p className="text-[12px] font-semibold uppercase tracking-widest text-sky-300">
                     Interactive Mode
@@ -1036,14 +1487,24 @@ export default function App() {
                   Import PDF &amp; Play
                 </button>
                 {topics.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void handleStartGame(topics, 'All Blueprint Notes')}
-                    className="btn-pill-glass rounded-full px-5 py-2.5 text-[14px] font-semibold inline-flex items-center gap-2 cursor-pointer"
-                  >
-                    <Gamepad2 className="w-4 h-4" />
-                    Quick Play
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleStartGame(topics, 'All Blueprint Notes')}
+                      className="btn-pill-glass rounded-full px-5 py-2.5 text-[14px] font-semibold inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <Gamepad2 className="w-4 h-4" />
+                      Quick Play
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScreen({ kind: 'doomscroll', topics })}
+                      className="btn-pill-glass rounded-full px-5 py-2.5 text-[14px] font-semibold inline-flex items-center gap-2 cursor-pointer text-rose-200 border-rose-300/30"
+                    >
+                      <Flame className="w-4 h-4" />
+                      Study Reels
+                    </button>
+                  </>
                 )}
               </div>
 
@@ -1060,6 +1521,46 @@ export default function App() {
                   <Zap className="w-4 h-4 text-emerald-300 mx-auto mb-1" />
                   <p className="text-[11px] font-semibold text-white">Wire Match</p>
                 </div>
+              </div>
+            </TiltCard>
+          )}
+
+          {activeTab === 'social' && (
+            <TiltCard maxTilt={5} className="lg:glass-strip lg:rounded-[30px] lg:p-7 animate-screen-blur">
+              <div className="flex items-center gap-4 mb-4">
+                <MascotCompanion mood="social" size="lg" showHalo={true} />
+                <div className="min-w-0">
+                  <p className="text-[12px] font-semibold uppercase tracking-widest text-sky-300">
+                    Study Together
+                  </p>
+                  <h1 className="text-3xl lg:text-4xl font-semibold tracking-[-0.03em] text-white leading-tight">
+                    Social Hub
+                  </h1>
+                </div>
+              </div>
+
+              <p className="text-sm text-blue-100/80 leading-relaxed">
+                Add friends, build Study Circles, share your personal decks in group chat, and challenge your squad to 1v1 duels or Group Battles!
+              </p>
+
+              {/* Level & XP Progress Strip */}
+              <div className="mt-5 rounded-2xl bg-white/8 border border-white/12 p-4 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-white inline-flex items-center gap-1.5">
+                    <Trophy className="w-3.5 h-3.5 text-amber-300" />
+                    Level {levelInfo.level} · {levelInfo.rankTitle}
+                  </span>
+                  <span className="font-semibold text-sky-200">{levelInfo.xp} XP</span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-sky-300 to-amber-300 transition-all duration-500"
+                    style={{ width: `${Math.max(8, levelInfo.progressPct)}%` }}
+                  />
+                </div>
+                <p className="text-[11px] text-blue-200/75">
+                  {levelInfo.currentLevelXp}/{levelInfo.nextLevelXp} XP to Level {levelInfo.level + 1} · {user.battles_won || 0} battle wins
+                </p>
               </div>
             </TiltCard>
           )}
@@ -1164,6 +1665,16 @@ export default function App() {
                       <Plus className="w-4 h-4 stroke-[2.5]" />
                       Add Notes
                     </button>
+                    {(topics.length > 0 || folderState.folders.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowDeleteAllModal(true)}
+                        className="btn-pill-glass rounded-full px-4 py-2.5 text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer text-rose-200 border-rose-300/30 hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        Delete All
+                      </button>
+                    )}
                   </div>
 
                   {folderState.folders.length > 0 && (
@@ -1192,7 +1703,7 @@ export default function App() {
           {activeTab === 'history' && (
             <div className="lg:glass-strip lg:rounded-[30px] lg:p-7">
               <div className="hidden lg:block mb-5">
-                <MascotCompanion mood="idle" size="md" />
+                <MascotCompanion mood="history" size="lg" />
               </div>
               <p className="text-[13px] font-medium text-blue-100/75">Practice log</p>
               <h1 className="mt-1 text-3xl lg:text-4xl font-semibold tracking-[-0.03em] text-white">
@@ -1204,10 +1715,55 @@ export default function App() {
             </div>
           )}
 
+          {activeTab === 'profile' && (
+            <TiltCard maxTilt={5} className="lg:glass-strip lg:rounded-[30px] lg:p-7 animate-screen-blur">
+              <div className="flex items-center gap-4">
+                <UserAvatar avatarUrl={user.avatar_url} name={user.nickname} size="xl" className="border-white/40 shadow-lg" />
+                <div className="min-w-0">
+                  <p className="text-[12px] font-semibold uppercase tracking-widest text-sky-300">
+                    Level {levelInfo.level} · {levelInfo.rankTitle}
+                  </p>
+                  <h1 className="mt-0.5 text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-white truncate">
+                    {user.nickname}
+                  </h1>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    {user.username && (
+                      <p className="inline-flex items-center gap-1 text-xs font-semibold text-sky-200 bg-white/10 border border-white/15 rounded-full px-2.5 py-0.5">
+                        <AtSign className="w-3 h-3" />
+                        {user.username}
+                      </p>
+                    )}
+                    <DevBadge role={user.role} darkSurface />
+                  </div>
+                </div>
+              </div>
+
+              <p className="mt-4 text-xs text-blue-100/75 leading-relaxed">
+                Member since{' '}
+                {new Date(user.created_at).toLocaleDateString(undefined, {
+                  month: 'long',
+                  year: 'numeric',
+                })}
+                . Your decks, progress, and Fey sessions sync automatically with your account.
+              </p>
+
+              <div className="mt-5">
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="btn-pill-glass rounded-full px-5 py-2.5 text-xs font-semibold inline-flex items-center gap-2 text-rose-200 border-rose-300/30 hover:bg-rose-500/20 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Log Out
+                </button>
+              </div>
+            </TiltCard>
+          )}
+
           {activeTab === 'settings' && (
             <div className="lg:glass-strip lg:rounded-[30px] lg:p-7">
               <div className="hidden lg:block mb-5">
-                <MascotCompanion mood="idle" size="md" />
+                <MascotCompanion mood="settings" size="lg" />
               </div>
               <p className="text-[13px] font-medium text-blue-100/75">Preferences</p>
               <h1 className="mt-1 text-3xl lg:text-4xl font-semibold tracking-[-0.03em] text-white">
@@ -1220,10 +1776,10 @@ export default function App() {
           )}
         </section>
 
-        {/* RIGHT COLUMN (Lifted Crisp White Paper Sheet) */}
+        {/* RIGHT COLUMN (Full-Page White Sheet across all pages) */}
         <main
           key={activeTab}
-          className="lg:col-span-7 sheet-surface sheet-surface-desktop flex-1 w-full px-5 sm:px-7 pt-5 pb-28 lg:pb-8 lg:min-h-[620px] animate-screen-blur"
+          className="lg:col-span-8 xl:col-span-9 sheet-surface sheet-surface-desktop flex-1 w-full px-5 sm:px-7 pt-5 pb-28 lg:pb-8 lg:min-h-[calc(100vh-110px)] animate-screen-blur"
         >
           {activeTab === 'play' && (
             <div className="space-y-6">
@@ -1311,7 +1867,15 @@ export default function App() {
                       );
                     })}
 
-                    {topics.length > 0 && (
+                    <button
+                    type="button"
+                    onClick={() => setScreen({ kind: 'pomodoro' })}
+                    className="btn-pill-glass rounded-full px-4 py-2.5 text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer text-emerald-200 border-emerald-300/30"
+                  >
+                    <Timer className="w-4 h-4" />
+                    Focus Clock
+                  </button>
+                  {topics.length > 0 && (
                       <TiltCard
                         maxTilt={6}
                         className="rounded-[22px] bg-sky-50/70 border border-sky-200/80 p-4 flex items-center justify-between gap-3"
@@ -1376,12 +1940,130 @@ export default function App() {
             </div>
           )}
 
+          {activeTab === 'social' && (
+            <SocialHub
+              user={user}
+              materials={materials}
+              topics={topics}
+              onJoinBattle={(battle) => {
+                setScreen({
+                  kind: 'game',
+                  deck: battle.deck,
+                  sourceTopics: [],
+                  title: battle.title,
+                  battle,
+                });
+              }}
+              onDeckImported={(material, newTopics) => {
+                setMaterials((prev) => [material, ...prev]);
+                setTopics((prev) => [...newTopics, ...prev]);
+              }}
+              onOpenProfile={(uid) => setProfileModalUserId(uid)}
+              onOpenMessage={(uid) => setDmPartnerId(uid)}
+            />
+          )}
+
           {activeTab === 'home' && (
             <div className="space-y-6">
+              {/* 0. Social Study Feed & 24-Hour Stories (Instagram/Facebook style) */}
+              <Reveal variant="pop">
+                <StudyFeed
+                  user={user}
+                  stories={stories}
+                  onStoryCreated={(story) => setStories((prev) => [story, ...prev])}
+                  onOpenProfile={(uid) => setProfileModalUserId(uid)}
+                />
+              </Reveal>
+
+              {/* 1. Quick Study Tools Launcher (Gizmo + Knowunity inspired, zero clutter) */}
+              <Reveal variant="pop">
+                <section>
+                  <div className="flex items-center justify-between px-1 mb-2.5">
+                    <h2 className="text-[15px] font-semibold text-slate-900">Study Tools</h2>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStudyToolsModal({ open: true, source: 'pdf', output: 'flashcards' })
+                      }
+                      className="text-xs font-semibold text-[#0D2558] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      All tools
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {[
+                      {
+                        label: 'PDF Summary',
+                        sub: 'Knowunity Guide',
+                        icon: BookOpen,
+                        tint: 'bg-rose-50 text-rose-600 border-rose-200/70',
+                        source: 'pdf' as StudyToolSource,
+                        output: 'summary' as StudyToolOutput,
+                      },
+                      {
+                        label: 'PDF → Cards',
+                        sub: 'Gizmo Active Recall',
+                        icon: FileText,
+                        tint: 'bg-sky-50 text-sky-700 border-sky-200/70',
+                        source: 'pdf' as StudyToolSource,
+                        output: 'flashcards' as StudyToolOutput,
+                      },
+                      {
+                        label: 'PowerPoint',
+                        sub: '.pptx to Cards/Guide',
+                        icon: Presentation,
+                        tint: 'bg-amber-50 text-amber-700 border-amber-200/70',
+                        source: 'pptx' as StudyToolSource,
+                        output: 'flashcards' as StudyToolOutput,
+                      },
+                      {
+                        label: 'Quizlet / Notes',
+                        sub: 'Flashcard Maker',
+                        icon: Sparkles,
+                        tint: 'bg-violet-50 text-violet-700 border-violet-200/70',
+                        source: 'quizlet' as StudyToolSource,
+                        output: 'flashcards' as StudyToolOutput,
+                      },
+                    ].map((tool) => {
+                      const Icon = tool.icon;
+                      return (
+                        <button
+                          key={tool.label}
+                          type="button"
+                          onClick={() =>
+                            setStudyToolsModal({ open: true, source: tool.source, output: tool.output })
+                          }
+                          className="btn-bouncy text-left rounded-2xl bg-[#F8FAFC] hover:bg-white border border-slate-200/80 hover:border-sky-300 p-3 flex items-center gap-2.5 cursor-pointer shadow-2xs"
+                        >
+                          <span
+                            className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${tool.tint}`}
+                          >
+                            <Icon className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#091A3E] truncate">{tool.label}</p>
+                            <p className="text-[10px] font-medium text-slate-500 truncate">{tool.sub}</p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              </Reveal>
+
               {/* 1. Up Next Recommended Card */}
               <section>
                 <div className="flex items-center justify-between px-1 mb-2.5">
                   <h2 className="text-[15px] font-semibold text-slate-900">Up Next</h2>
+                  <button
+                    type="button"
+                    onClick={() => setScreen({ kind: 'pomodoro' })}
+                    className="btn-pill-glass rounded-full px-4 py-2.5 text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer text-emerald-200 border-emerald-300/30"
+                  >
+                    <Timer className="w-4 h-4" />
+                    Focus Clock
+                  </button>
                   {topics.length > 0 && (
                     <button
                       type="button"
@@ -2035,6 +2717,7 @@ export default function App() {
                             currentFolderId={folderState.topicFolders[topic.id] || null}
                             showFolderBadge={true}
                             onMoveToFolder={handleMoveTopicToFolder}
+                            onDelete={handleDeleteTopic}
                             starting={startingTopicId === topic.id}
                             onPractice={handleStartPractice}
                             onViewLastReport={(session, t) => {
@@ -2150,6 +2833,7 @@ export default function App() {
                           currentFolderId={folderState.topicFolders[topic.id] || null}
                           showFolderBadge={false}
                           onMoveToFolder={handleMoveTopicToFolder}
+                          onDelete={handleDeleteTopic}
                           starting={startingTopicId === topic.id}
                           onPractice={handleStartPractice}
                           onViewLastReport={(session, t) => {
@@ -2279,6 +2963,327 @@ export default function App() {
             </div>
           )}
 
+          {activeTab === 'profile' && (
+            <div className="space-y-6">
+              {/* Account Header Card */}
+              <Reveal variant="pop">
+                <div className="rounded-[24px] bg-[#F5F7FB] border border-slate-200/80 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <UserAvatar avatarUrl={user.avatar_url} name={user.nickname} size="lg" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <h2 className="text-base font-bold text-slate-900 truncate">{user.nickname}</h2>
+                        <DevBadge role={user.role} />
+                      </div>
+                      <p className="text-xs font-medium text-slate-600 truncate">
+                        {user.username ? `@${user.username} · ` : ''}Lv.{levelInfo.level} · {levelInfo.xp} XP
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="btn-bouncy rounded-full bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 px-4 py-2.5 text-xs font-semibold text-rose-600 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Log Out
+                  </button>
+                </div>
+              </Reveal>
+
+              {/* Clean Profile Sub-Tabs (Appearance | Account | Password) */}
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200">
+                {(
+                  [
+                    { id: 'avatar', label: 'Picture & Skins' },
+                    { id: 'account', label: 'Name & Handle' },
+                    { id: 'password', label: 'Password' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setProfileSubTab(t.id);
+                      setProfileError(null);
+                      setPasswordMsg(null);
+                    }}
+                    className={`btn-bouncy rounded-xl py-2 px-2 text-xs font-bold cursor-pointer ${
+                      profileSubTab === t.id
+                        ? 'bg-[#0D2558] text-white shadow-sm'
+                        : 'text-slate-700 hover:bg-white hover:text-[#091A3E]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {profileSubTab === 'avatar' && (
+                <Reveal>
+                  <div className="space-y-4">
+                    <StoriesStrip
+                      user={user}
+                      stories={stories}
+                      onlyMine={true}
+                      title="Your Active Stories"
+                      onStoryCreated={(story) => setStories((prev) => [story, ...prev])}
+                      onOpenProfile={(uid) => setProfileModalUserId(uid)}
+                    />
+                    <AvatarPickerSection
+                    currentAvatarUrl={user.avatar_url}
+                    saving={savingAvatar}
+                    onSelectAvatar={async (avatarUrl) => {
+                      setSavingAvatar(true);
+                      try {
+                        const res = await api.updateAvatar(user.id, avatarUrl);
+                        setUser(res.user);
+                      } catch (err) {
+                        setBannerError(
+                          err instanceof ApiError
+                            ? err.message
+                            : 'Could not update profile picture right now.'
+                        );
+                      } finally {
+                        setSavingAvatar(false);
+                      }
+                    }}
+                  />
+                  </div>
+                </Reveal>
+              )}
+
+              {profileSubTab === 'account' && (
+                <Reveal>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setProfileError(null);
+                      const cleanName = profileNameInput.trim();
+                      const cleanUser = profileUsernameInput.trim().replace(/^@+/, '').toLowerCase();
+                      if (!cleanName) {
+                        setProfileError('Display name cannot be empty.');
+                        return;
+                      }
+                      setSavingProfileName(true);
+                      try {
+                        const res = await api.updateProfile({
+                          nickname: cleanName,
+                          username: cleanUser || undefined,
+                        });
+                        setUser(res.user);
+                        if (res.token) setAuthToken(res.token);
+                        setProfileUsernameInput(res.user.username || '');
+                        setProfileSavedToast(true);
+                        window.setTimeout(() => setProfileSavedToast(false), 2200);
+                      } catch (err) {
+                        setProfileError(
+                          err instanceof ApiError
+                            ? err.message
+                            : 'Could not update profile right now.'
+                        );
+                      } finally {
+                        setSavingProfileName(false);
+                      }
+                    }}
+                    className="space-y-4 rounded-2xl bg-[#F8FAFC] border border-slate-200 p-4"
+                  >
+                    <div>
+                      <label className="block text-xs font-bold text-[#091A3E] mb-1.5">
+                        Display Name
+                      </label>
+                      <input
+                        type="text"
+                        value={profileNameInput}
+                        onChange={(e) => setProfileNameInput(e.target.value)}
+                        maxLength={32}
+                        placeholder="What should Fey call you?"
+                        className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-900 focus:border-[#0D2558] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#091A3E] mb-1.5">
+                        Username Handle (must be unique)
+                      </label>
+                      <div className="relative">
+                        <AtSign className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={profileUsernameInput}
+                          onChange={(e) => setProfileUsernameInput(e.target.value)}
+                          maxLength={24}
+                          placeholder="your_handle"
+                          className="w-full rounded-2xl border border-slate-200 bg-white pl-10 pr-4 py-2.5 text-sm font-medium text-slate-900 focus:border-[#0D2558] focus:outline-none"
+                        />
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        3–24 characters, letters, numbers, or underscores only.
+                      </p>
+                    </div>
+
+                    {profileError && (
+                      <p className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                        {profileError}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={savingProfileName}
+                      className="btn-pill-ink rounded-full px-5 py-2.5 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    >
+                      {profileSavedToast ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          Profile Saved!
+                        </>
+                      ) : savingProfileName ? (
+                        'Saving...'
+                      ) : (
+                        'Save Name & Handle'
+                      )}
+                    </button>
+                  </form>
+                </Reveal>
+              )}
+
+              {profileSubTab === 'password' && (
+                <Reveal>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setPasswordMsg(null);
+                      if (newPwdInput.length < 6) {
+                        setPasswordMsg({ type: 'err', text: 'New password must be at least 6 characters.' });
+                        return;
+                      }
+                      if (newPwdInput !== confirmPwdInput) {
+                        setPasswordMsg({ type: 'err', text: 'New passwords do not match.' });
+                        return;
+                      }
+                      setSavingPassword(true);
+                      try {
+                        await api.changePassword(currentPwdInput, newPwdInput);
+                        setCurrentPwdInput('');
+                        setNewPwdInput('');
+                        setConfirmPwdInput('');
+                        setPasswordMsg({ type: 'ok', text: 'Password updated cleanly!' });
+                      } catch (err) {
+                        setPasswordMsg({
+                          type: 'err',
+                          text: err instanceof ApiError ? err.message : 'Could not update password.',
+                        });
+                      } finally {
+                        setSavingPassword(false);
+                      }
+                    }}
+                    className="space-y-3.5 rounded-2xl bg-[#F8FAFC] border border-slate-200 p-4"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-bold text-[#091A3E]">
+                      <Lock className="w-3.5 h-3.5 text-[#0D2558]" />
+                      Change Password
+                    </div>
+                    <input
+                      type="password"
+                      value={currentPwdInput}
+                      onChange={(e) => setCurrentPwdInput(e.target.value)}
+                      placeholder="Current password"
+                      required
+                      className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-900 focus:border-[#0D2558] focus:outline-none"
+                    />
+                    <input
+                      type="password"
+                      value={newPwdInput}
+                      onChange={(e) => setNewPwdInput(e.target.value)}
+                      placeholder="New password (min 6 characters)"
+                      minLength={6}
+                      required
+                      className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-900 focus:border-[#0D2558] focus:outline-none"
+                    />
+                    <input
+                      type="password"
+                      value={confirmPwdInput}
+                      onChange={(e) => setConfirmPwdInput(e.target.value)}
+                      placeholder="Confirm new password"
+                      minLength={6}
+                      required
+                      className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-900 focus:border-[#0D2558] focus:outline-none"
+                    />
+                    {passwordMsg && (
+                      <p
+                        className={`text-xs font-semibold rounded-xl px-3 py-2 border ${
+                          passwordMsg.type === 'ok'
+                            ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                            : 'text-rose-700 bg-rose-50 border-rose-200'
+                        }`}
+                      >
+                        {passwordMsg.text}
+                      </p>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={savingPassword}
+                      className="btn-pill-ink rounded-full px-5 py-2.5 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    >
+                      {savingPassword ? 'Updating...' : 'Update Password'}
+                    </button>
+                  </form>
+                </Reveal>
+              )}
+
+              {/* Study Stats Grid */}
+              <Reveal delay={70}>
+                <h3 className="text-[14px] font-semibold text-slate-900 px-1 mb-2.5">Your Blueprint Stats</h3>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/80 p-3.5 text-center">
+                    <p className="text-[11px] font-semibold text-slate-500 uppercase">Mastery</p>
+                    <p className="text-2xl font-bold text-[#0D2558] mt-1">{stats.masteryPct}%</p>
+                  </div>
+                  <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/80 p-3.5 text-center">
+                    <p className="text-[11px] font-semibold text-slate-500 uppercase">Subjects</p>
+                    <p className="text-2xl font-bold text-slate-900 mt-1">{folderState.folders.length}</p>
+                  </div>
+                  <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/80 p-3.5 text-center">
+                    <p className="text-[11px] font-semibold text-slate-500 uppercase">Topics</p>
+                    <p className="text-2xl font-bold text-slate-900 mt-1">{topics.length}</p>
+                  </div>
+                  <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/80 p-3.5 text-center">
+                    <p className="text-[11px] font-semibold text-slate-500 uppercase">Sessions</p>
+                    <p className="text-2xl font-bold text-emerald-600 mt-1">{sessions.length}</p>
+                  </div>
+                </div>
+              </Reveal>
+
+              {/* Danger Zone: Permanently Delete Account */}
+              <Reveal delay={110}>
+                <div className="rounded-2xl bg-rose-50/70 border border-rose-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-rose-900 flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-rose-600" />
+                      Delete Account
+                    </h3>
+                    <p className="text-xs text-rose-700/85 mt-0.5 leading-relaxed">
+                      Permanently delete your Blueprint account, posts, stories, study decks, and progress.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteAccountConfirmText('');
+                      setDeleteAccountError(null);
+                      setShowDeleteAccountModal(true);
+                    }}
+                    className="shrink-0 rounded-full px-4 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Account
+                  </button>
+                </div>
+              </Reveal>
+            </div>
+          )}
+
           {activeTab === 'settings' && (
             <SettingsView
               user={user}
@@ -2297,6 +3302,154 @@ export default function App() {
       <div className="lg:hidden fixed bottom-5 inset-x-0 z-40 flex justify-center pointer-events-none px-4">
         <NavPillDock className="pointer-events-auto" />
       </div>
+
+      {/* Global User Profile Pop-up Modal (Tap any user anywhere -> View Profile, Add Friend, Message, Dev Powers) */}
+      {profileModalUserId && (
+        <UserProfileModal
+          targetUserId={profileModalUserId}
+          currentUser={user}
+          onClose={() => setProfileModalUserId(null)}
+          onOpenMessage={(uid) => setDmPartnerId(uid)}
+        />
+      )}
+
+      {/* Global 1-on-1 Direct Message Modal */}
+      {dmPartnerId && (
+        <DirectMessageModal
+          partnerId={dmPartnerId}
+          currentUser={user}
+          materials={materials}
+          topics={topics}
+          onClose={() => setDmPartnerId(null)}
+          onOpenProfile={(uid) => setProfileModalUserId(uid)}
+          onDeckImported={(material, newTopics) => {
+            setMaterials((prev) => [material, ...prev]);
+            setTopics((prev) => [...newTopics, ...prev]);
+          }}
+        />
+      )}
+
+      {/* Global User Search Modal */}
+      {showGlobalUserSearch && (
+        <GlobalUserSearchModal
+          onClose={() => setShowGlobalUserSearch(false)}
+          onSelectUser={(uid) => setProfileModalUserId(uid)}
+          onMessageUser={(uid) => setDmPartnerId(uid)}
+        />
+      )}
+
+      {/* Delete Account Confirmation Modal */}
+      {showDeleteAccountModal && (
+        <div className="fixed inset-0 z-50 bg-[#091A3E]/85 backdrop-blur-md flex items-center justify-center p-4 animate-screen-blur">
+          <div className="w-full max-w-md bg-white text-slate-900 rounded-[28px] p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-[#091A3E]">Delete your account?</h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Are you sure you want to permanently delete{' '}
+                  <strong>{user.username ? `@${user.username}` : user.nickname}</strong>? All your
+                  posts, stories, study decks, friends, and XP will be erased forever. This cannot be
+                  undone.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700">
+                Type <span className="text-rose-600 font-black">DELETE</span> to confirm:
+              </label>
+              <input
+                type="text"
+                value={deleteAccountConfirmText}
+                onChange={(e) => setDeleteAccountConfirmText(e.target.value)}
+                placeholder="DELETE"
+                className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-bold text-slate-900 focus:border-rose-500 focus:bg-white focus:outline-none"
+              />
+              {deleteAccountError && (
+                <p className="text-xs font-semibold text-rose-600">{deleteAccountError}</p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => setShowDeleteAccountModal(false)}
+                className="rounded-full px-4 py-2.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={
+                  deletingAccount || deleteAccountConfirmText.trim().toUpperCase() !== 'DELETE'
+                }
+                onClick={() => void handleConfirmDeleteAccount()}
+                className="btn-bouncy rounded-full px-5 py-2.5 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {deletingAccount ? 'Deleting Account...' : 'Permanently Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete All Confirmation Disclaimer Modal */}
+      {showDeleteAllModal && (
+        <div className="fixed inset-0 z-50 bg-[#091A3E]/80 backdrop-blur-md flex items-center justify-center p-4 animate-screen-blur">
+          <div className="w-full max-w-md bg-white text-slate-900 rounded-[28px] p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-[#091A3E]">Delete ALL Subjects &amp; Topics?</h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Are you sure you want to permanently delete all <strong>{folderState.folders.length}</strong> subjects and <strong>{topics.length}</strong> topics from your Blueprint library? This action cannot be undone.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingAll}
+                onClick={() => setShowDeleteAllModal(false)}
+                className="rounded-full px-4 py-2.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingAll}
+                onClick={() => void handleConfirmDeleteAll()}
+                className="btn-bouncy rounded-full px-5 py-2.5 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {deletingAll ? 'Deleting...' : 'Yes, Delete Everything'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Study Tools Studio Modal (Gizmo + Knowunity inspired) */}
+      {studyToolsModal.open && (
+        <StudyToolsStudio
+          userId={user.id}
+          initialSource={studyToolsModal.source}
+          initialOutput={studyToolsModal.output}
+          initialFile={studyToolsModal.initialFile || null}
+          onClose={() => setStudyToolsModal((prev) => ({ ...prev, open: false, initialFile: null }))}
+          onSavedToLibrary={(material, newTopics) => {
+            setMaterials((prev) => [material, ...prev]);
+            setTopics((prev) => [...newTopics, ...prev]);
+          }}
+        />
+      )}
 
       {/* Add Notes Modal */}
       {showAddModal && (
