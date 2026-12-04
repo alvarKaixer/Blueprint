@@ -1,0 +1,468 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+    --spring-bouncy: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #091a3e;
+    color: #ffffff;
+    -webkit-tap-highlight-color: transparent;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+  }
+}
+
+/* Deep Blueprint Canvas with subtle 28px/140px architectural grid & ambient glow */
+.bg-blueprint-dark {
+  background-color: #091a3e;
+  background-image:
+    radial-gradient(circle at 88% 18%, rgba(56, 189, 248, 0.16) 0%, transparent 44%),
+    radial-gradient(circle at 12% 8%, rgba(37, 99, 235, 0.18) 0%, transparent 42%),
+    linear-gradient(to right, rgba(255, 255, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(175deg, #0e275c 0%, #091a3e 65%, #071432 100%);
+  background-size:
+    100% 100%,
+    100% 100%,
+    140px 140px,
+    140px 140px,
+    28px 28px,
+    28px 28px,
+    100% 100%;
+}
+
+/* ==========================================================================
+   Smiley-Inspired Blur-Reveal & Motion-Blur Transitions
+   ========================================================================== */
+.rv,
+.rv-left,
+.rv-pop {
+  opacity: 0;
+  filter: blur(8px);
+  will-change: transform, opacity, filter;
+  transition:
+    opacity 0.65s var(--ease-smooth) var(--d, 0ms),
+    transform 0.72s var(--ease-smooth) var(--d, 0ms),
+    filter 0.68s var(--ease-smooth) var(--d, 0ms);
+}
+
+.rv {
+  transform: translateY(26px) scale(0.985);
+}
+
+.rv-left {
+  transform: translateX(-24px) scale(0.985);
+}
+
+.rv-pop {
+  transform: translateY(18px) scale(0.93);
+  transition:
+    opacity 0.55s var(--ease-smooth) var(--d, 0ms),
+    transform 0.68s var(--spring-bouncy) var(--d, 0ms),
+    filter 0.58s var(--ease-smooth) var(--d, 0ms);
+}
+
+.rv.rv-in,
+.rv-left.rv-in,
+.rv-pop.rv-in {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  filter: blur(0px);
+}
+
+@keyframes screen-blur-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+    filter: blur(9px);
+  }
+  65% {
+    opacity: 1;
+    filter: blur(1.2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+.animate-screen-blur {
+  animation: screen-blur-enter 0.48s var(--ease-smooth) both;
+}
+
+@keyframes floor-drop-blur {
+  0% {
+    opacity: 0;
+    transform: translateY(-42px) scale(1.06);
+    filter: blur(7px);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(4px) scale(0.98);
+    filter: blur(1px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+.animate-floor-drop {
+  animation: floor-drop-blur 0.52s var(--spring-bouncy) both;
+}
+
+@keyframes tower-shake {
+  0%, 100% { transform: translateX(0); filter: blur(0px); }
+  20% { transform: translateX(-7px) rotate(-1deg); filter: blur(1.2px); }
+  45% { transform: translateX(7px) rotate(1deg); filter: blur(1px); }
+  70% { transform: translateX(-4px) rotate(-0.5deg); filter: blur(0.4px); }
+}
+
+.animate-tower-shake {
+  animation: tower-shake 0.42s ease-out;
+}
+
+/* ==========================================================================
+   Smooth Spring-Bouncy Buttons with Motion-Blur Punch
+   ========================================================================== */
+.btn-bouncy {
+  transition:
+    transform 0.36s var(--spring-bouncy),
+    box-shadow 0.28s var(--ease-smooth),
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    filter 0.18s ease;
+  will-change: transform;
+}
+
+.btn-bouncy:hover:not(:disabled) {
+  transform: translateY(-2.5px) scale(1.028);
+}
+
+.btn-bouncy:active:not(:disabled) {
+  transform: translateY(1px) scale(0.94);
+  filter: blur(0.4px);
+}
+
+/* Crisp warm-white paper pill button (dark Blueprint hero primary action) */
+.btn-pill-paper {
+  background-color: #faf9f5;
+  color: #091a3e;
+  box-shadow: 0 4px 14px rgba(4, 12, 34, 0.28), 0 1px 0 rgba(255, 255, 255, 0.8) inset;
+  transition:
+    transform 0.36s var(--spring-bouncy),
+    background-color 0.2s ease,
+    box-shadow 0.25s var(--ease-smooth),
+    filter 0.16s ease;
+}
+.btn-pill-paper:hover:not(:disabled) {
+  background-color: #ffffff;
+  transform: translateY(-2.5px) scale(1.03);
+  box-shadow: 0 10px 24px rgba(4, 12, 34, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.65);
+}
+.btn-pill-paper:active:not(:disabled) {
+  transform: translateY(1px) scale(0.94);
+  filter: blur(0.4px);
+}
+
+/* Frosted dark glass pill button (dark Blueprint hero secondary action) */
+.btn-pill-glass {
+  background-color: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition:
+    transform 0.36s var(--spring-bouncy),
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.25s var(--ease-smooth),
+    filter 0.16s ease;
+}
+.btn-pill-glass:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.2);
+  border-color: rgba(186, 230, 253, 0.4);
+  transform: translateY(-2.5px) scale(1.03);
+  box-shadow: 0 10px 22px rgba(4, 12, 34, 0.28);
+}
+.btn-pill-glass:active:not(:disabled) {
+  transform: translateY(1px) scale(0.94);
+  filter: blur(0.4px);
+}
+
+/* Deep Blueprint ink pill button (primary action on white sheets) */
+.btn-pill-ink {
+  background-color: #0d2558;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(13, 37, 88, 0.24);
+  transition:
+    transform 0.36s var(--spring-bouncy),
+    background-color 0.2s ease,
+    box-shadow 0.25s var(--ease-smooth),
+    filter 0.16s ease;
+}
+.btn-pill-ink:hover:not(:disabled) {
+  background-color: #153880;
+  transform: translateY(-2.5px) scale(1.03);
+  box-shadow: 0 10px 24px rgba(13, 37, 88, 0.34);
+}
+.btn-pill-ink:active:not(:disabled) {
+  transform: translateY(1px) scale(0.94);
+  filter: blur(0.4px);
+}
+
+/* ==========================================================================
+   Theoraux-Inspired 3D Perspective Tilt Cards
+   ========================================================================== */
+.tilt-3d {
+  --rx: 0deg;
+  --ry: 0deg;
+  --mx: 50%;
+  --my: 50%;
+  position: relative;
+  transform-style: preserve-3d;
+  transform: perspective(1000px) rotateX(var(--rx)) rotateY(var(--ry));
+  transition: transform 0.5s var(--ease-smooth), box-shadow 0.35s var(--ease-smooth);
+  will-change: transform;
+}
+
+.tilt-3d::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    360px circle at var(--mx) var(--my),
+    rgba(125, 211, 252, 0.22),
+    transparent 62%
+  );
+  transition: opacity 0.28s ease;
+  z-index: 2;
+}
+
+.tilt-3d.tilting {
+  transition: transform 0.08s linear, box-shadow 0.2s ease;
+}
+
+.tilt-3d.tilting::after {
+  opacity: 1;
+}
+
+/* Lifted crisp white paper sheet (top-rounded on mobile, floating card on desktop) */
+.sheet-surface {
+  background-color: #ffffff;
+  color: #0f172a;
+  border-top-left-radius: 34px;
+  border-top-right-radius: 34px;
+  box-shadow: 0 -12px 40px rgba(4, 12, 34, 0.35);
+}
+
+@media (min-width: 1024px) {
+  .sheet-surface-desktop {
+    border-radius: 32px;
+    box-shadow: 0 24px 60px rgba(3, 10, 30, 0.42);
+  }
+}
+
+/* Frosted dark summary card */
+.glass-strip {
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+/* ==========================================================================
+   Animated Interactive Fey Rig Keyframes (Surfare + Smiley Inspired)
+   ========================================================================== */
+@keyframes fey-float {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-5px) rotate(1.2deg); }
+}
+
+@keyframes fey-listen {
+  0%, 100% { transform: scale(1) translateY(0px); }
+  50% { transform: scale(1.045) translateY(-3px); }
+}
+
+@keyframes fey-think {
+  0%, 100% { transform: rotate(-3deg) translateY(0px); }
+  50% { transform: rotate(3.5deg) translateY(-4px); }
+}
+
+@keyframes fey-speak {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  25% { transform: translateY(-4px) scale(1.025, 0.98); }
+  50% { transform: translateY(0px) scale(0.985, 1.025); }
+  75% { transform: translateY(-3px) scale(1.02, 0.99); }
+}
+
+@keyframes fey-celebrate {
+  0%, 100% { transform: translateY(0px) rotate(0deg) scale(1); }
+  25% { transform: translateY(-11px) rotate(-5deg) scale(1.06); }
+  55% { transform: translateY(-8px) rotate(5deg) scale(1.06); }
+  80% { transform: translateY(-3px) rotate(-2deg) scale(1.02); }
+}
+
+@keyframes fey-hop-kf {
+  0% { transform: translateY(0) scale(1); }
+  30% { transform: translateY(-14px) scale(1.07, 0.95); }
+  65% { transform: translateY(2px) scale(0.96, 1.04); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+@keyframes fey-blink-kf {
+  0%, 91%, 96%, 100% { transform: scaleY(1); }
+  93.5% { transform: scaleY(0.08); }
+}
+
+@keyframes fey-arm-wave {
+  0%, 100% { transform: rotate(0deg); }
+  20% { transform: rotate(12deg); }
+  40% { transform: rotate(-8deg); }
+  60% { transform: rotate(10deg); }
+  80% { transform: rotate(0deg); }
+}
+
+@keyframes fey-arm-cheer-r {
+  0%, 100% { transform: rotate(-10deg) translateY(-4px); }
+  50% { transform: rotate(14deg) translateY(-7px); }
+}
+
+@keyframes fey-arm-cheer-l {
+  0%, 100% { transform: rotate(52deg) translateY(-8px); }
+  50% { transform: rotate(68deg) translateY(-11px); }
+}
+
+@keyframes fey-arm-talk-r {
+  0%, 100% { transform: rotate(-4deg); }
+  50% { transform: rotate(14deg); }
+}
+
+@keyframes fey-arm-talk-l {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-12deg); }
+}
+
+@keyframes fey-arm-idle-l {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-5deg); }
+}
+
+@keyframes fey-tail-wag {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(11deg); }
+}
+
+@keyframes fey-strings-sway {
+  0%, 100% { transform: rotate(-2deg); }
+  50% { transform: rotate(2.5deg); }
+}
+
+@keyframes fey-mouth-talk-kf {
+  0%, 100% { transform: scaleY(0.65) scaleX(0.96); }
+  35% { transform: scaleY(1.12) scaleX(1.04); }
+  70% { transform: scaleY(0.82) scaleX(0.98); }
+}
+
+@keyframes fey-sparkle-pop {
+  0%, 100% { opacity: 0.55; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.12); }
+}
+
+@keyframes fey-zzz-float {
+  0%, 100% { opacity: 0.45; transform: translate(0, 0); }
+  50% { opacity: 1; transform: translate(3px, -5px); }
+}
+
+@keyframes pulse-ring {
+  0% { transform: scale(0.86); opacity: 0.65; }
+  100% { transform: scale(1.42); opacity: 0; }
+}
+
+@keyframes wave-bar {
+  0%, 100% { height: 5px; }
+  50% { height: 18px; }
+}
+
+.fey-body-idle { animation: fey-float 3.6s ease-in-out infinite; }
+.fey-body-listen { animation: fey-listen 1.3s ease-in-out infinite; }
+.fey-body-think { animation: fey-think 1.7s ease-in-out infinite; }
+.fey-body-speak { animation: fey-speak 0.72s ease-in-out infinite; }
+.fey-body-celebrate { animation: fey-celebrate 1.15s ease-in-out infinite; }
+.fey-body-sleep { animation: fey-float 4.8s ease-in-out infinite; opacity: 0.88; }
+.fey-hop { animation: fey-hop-kf 0.5s var(--spring-bouncy); }
+
+.fey-blink { animation: fey-blink-kf 4.4s ease-in-out infinite; }
+.fey-tail { animation: fey-tail-wag 2.3s ease-in-out infinite; }
+.fey-strings { animation: fey-strings-sway 3.2s ease-in-out infinite; }
+.fey-arm-right-wave { animation: fey-arm-wave 3.4s ease-in-out infinite; }
+.fey-arm-right-cheer { animation: fey-arm-cheer-r 0.65s ease-in-out infinite; }
+.fey-arm-right-talk { animation: fey-arm-talk-r 0.6s ease-in-out infinite; }
+.fey-arm-right-think { transform: rotate(-16deg) translate(-6px, 8px); }
+.fey-arm-left-idle { animation: fey-arm-idle-l 3.4s ease-in-out infinite; }
+.fey-arm-left-cheer { animation: fey-arm-cheer-l 0.65s ease-in-out infinite; }
+.fey-arm-left-talk { animation: fey-arm-talk-l 0.6s ease-in-out infinite; }
+.fey-mouth-talk { animation: fey-mouth-talk-kf 0.34s ease-in-out infinite; }
+.fey-sparkles { animation: fey-sparkle-pop 1.1s ease-in-out infinite; transform-origin: 90px 45px; }
+.fey-zzz { animation: fey-zzz-float 2.2s ease-in-out infinite; }
+.fey-ears-perk { transform: translateY(-2px); transition: transform 0.25s var(--spring-bouncy); }
+
+.animate-pulse-ring {
+  animation: pulse-ring 1.6s var(--ease-smooth) infinite;
+}
+.animate-wave-bar {
+  animation: wave-bar 0.8s ease-in-out infinite;
+}
+
+/* Respect Reduced Motion Preferences */
+@media (prefers-reduced-motion: reduce) {
+  .rv, .rv-left, .rv-pop {
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    transition: none !important;
+  }
+  .tilt-3d {
+    transform: none !important;
+  }
+  .fey-body-idle, .fey-body-listen, .fey-body-think, .fey-body-speak,
+  .fey-body-celebrate, .fey-blink, .fey-tail, .fey-strings,
+  .fey-arm-right-wave, .fey-arm-right-cheer, .fey-arm-right-talk,
+  .fey-arm-left-idle, .fey-arm-left-cheer, .fey-arm-left-talk,
+  .fey-mouth-talk, .animate-screen-blur, .animate-floor-drop {
+    animation: none !important;
+  }
+}
+
+/* Minimal scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.55);
+}
